@@ -1730,6 +1730,33 @@ def _chave_pav(p):
     return (2, 0)
 
 
+def _chave_bloco(b):
+    """Chave de ordenação ALFABÉTICA/NATURAL de blocos ('A', 'B2', 'BLOCO D1',
+    'TORRE 602'…): letras em ordem alfabética e números em ordem numérica
+    (B2 antes de B10; TORRE 25 antes de TORRE 602). Sem bloco ('' / None)
+    vem primeiro, como o Excel ordena células vazias em ordem crescente."""
+    s = (b or "").strip().upper()
+    if not s:
+        return (0, ())
+    partes = []
+    for p in re.findall(r"\d+|\D+", s):
+        if p.isdigit():
+            partes.append((0, int(p), ""))
+        else:
+            partes.append((1, 0, p.strip()))
+    return (1, tuple(partes))
+
+
+def _chave_unidade(u, tem_bloco: bool):
+    """Ordem das linhas da aba Unidades (e do CSV).
+    Com blocos: BLOCO (alfabética) → página → pavimento → número.
+    Sem blocos: página → pavimento → número (comportamento original)."""
+    num = int(re.sub(r"\D", "", u.numero) or 0)
+    if tem_bloco:
+        return (_chave_bloco(u.bloco), u.pagina, _chave_pav(u.pav), num, u.numero)
+    return (u.pagina, _chave_pav(u.pav), num, u.numero)
+
+
 def escrever_xlsx(unidades, legenda, outras, metodo_leg, metodo_pav, avisos, caminho,
                   usou_tom=False, coluna_permutante=False, nota_ajuste=None):
     import openpyxl
@@ -1748,9 +1775,7 @@ def escrever_xlsx(unidades, legenda, outras, metodo_leg, metodo_pav, avisos, cam
     for c in ws[1]:
         c.font = Font(bold=True)
         c.alignment = Alignment(horizontal="center")
-    ordenadas = sorted(unidades, key=lambda u: (u.pagina, _chave_pav(u.pav),
-                                                u.bloco or "", int(re.sub(r"\D", "", u.numero) or 0),
-                                                u.numero))
+    ordenadas = sorted(unidades, key=lambda u: _chave_unidade(u, tem_bloco))
     for u in ordenadas:
         linha = ([u.pagina] + ([u.bloco] if tem_bloco else []) +
                  [u.pav, u.numero, "V" if u.varanda else "", "Cob." if u.cobertura else "",
@@ -1778,7 +1803,12 @@ def escrever_xlsx(unidades, legenda, outras, metodo_leg, metodo_pav, avisos, cam
     grupos = {}
     for u in unidades:
         grupos.setdefault((u.pagina, u.bloco, u.pav), []).append(u)
-    for (pg, bloco, pav) in sorted(grupos, key=lambda k: (k[0], _chave_pav(k[2]), k[1] or "")):
+    if tem_bloco:
+        # blocos em ordem alfabética; dentro do bloco, página e pavimento
+        chaves = sorted(grupos, key=lambda k: (_chave_bloco(k[1]), k[0], _chave_pav(k[2])))
+    else:
+        chaves = sorted(grupos, key=lambda k: (k[0], _chave_pav(k[2]), k[1] or ""))
+    for (pg, bloco, pav) in chaves:
         us = grupos[(pg, bloco, pav)]
         rot_pav = pav if len({u.pagina for u in unidades}) == 1 else f"{pav} (pág {pg})"
         linha = ([bloco or ""] if tem_bloco else []) + [rot_pav]
@@ -1846,9 +1876,7 @@ def escrever_csv(unidades, caminho, coluna_permutante=False):
                    ["Pavimento", "Unidade", "V", "Cobertura", "Área (m²)", "Status"] +
                    (["Permutante"] if coluna_permutante else []) +
                    ["Observação"])
-        for u in sorted(unidades, key=lambda u: (u.pagina, _chave_pav(u.pav),
-                                                 u.bloco or "",
-                                                 int(re.sub(r"\D", "", u.numero) or 0), u.numero)):
+        for u in sorted(unidades, key=lambda u: _chave_unidade(u, tem_bloco)):
             w.writerow([u.pagina] + ([u.bloco] if tem_bloco else []) +
                        [u.pav, u.numero, "V" if u.varanda else "",
                         "Cob." if u.cobertura else "",

@@ -26,6 +26,14 @@ Dependências: `pip install -r requirements.txt` (PyMuPDF + openpyxl).
 O `--csv` grava o mesmo conteúdo da aba Unidades em formato brasileiro (`;`,
 decimal com vírgula, UTF-8 BOM).
 
+## Ordenação
+
+A aba **Unidades** (e o CSV) vem ordenada por **Bloco em ordem alfabética/natural**
+(`BLOCO A < BLOCO B < BLOCO D1 < BLOCO D2 < TORRE 25 < TORRE 602` — números em
+ordem numérica), depois página, pavimento e número da unidade. A aba **Resumo**
+segue a mesma ordem de blocos. Empreendimentos sem bloco mantêm a ordem
+página → pavimento → número.
+
 ## Padrão de status (Excel contém EXATAMENTE estes 3 valores)
 
 - **Disponível** — unidade livre (LIVRE, à venda…)
