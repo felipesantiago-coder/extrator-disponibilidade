@@ -1675,7 +1675,17 @@ def casar_cor(rgb, legenda, cfg: Config):
             if all(v >= 0.92 for v in it.rgb):
                 return it, "papel"
         return None, "papel"
-    de = [(delta_e(rgb, it.rgb), it) for it in legenda]
+    # candidatos: cor principal de cada item + CORES EXTRAS da mesma legenda
+    # (hexes adicionais — ex. RESERVADO HOUSE: verde #00B050 + cinza #757171;
+    # sem isso, célula cinza casava só pelo tom e ficava "status por tom")
+    cands = []
+    for it in legenda:
+        cands.append((it.rgb, it))
+        for ex in it.extras:
+            m = re.search(r"#([0-9A-Fa-f]{6})", ex or "")
+            if m:
+                cands.append((hex_rgb(m.group(0)), it))
+    de = [(delta_e(rgb, r2), it, r2) for r2, it in cands]
     de.sort(key=lambda t: t[0])
     if de and de[0][0] <= cfg.limiar_de:
         return de[0][1], f"ΔE {de[0][0]:.0f}"
@@ -1958,10 +1968,12 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
         return False
 
     def _texto_escuro_visivel(cel):
-        """Célula fallback (sem rect próprio): o número tem que renderizar
-        glifos escuros na PARTE SUPERIOR do bbox — números encobertos por
-        balões não têm glifos próprios (pixels escuros vizinhos vêm de outras
-        células abaixo)."""
+        """Célula fallback (sem rect próprio): o número tem que CONTRASTAR com
+        o fundo local — qualquer glifo (preto, cinza, colorido) difere da cor
+        modal da região; número encoberto por balão/etiqueta deixa a região
+        uniforme (só a cor de quem pintou por cima). O teste antigo exigia
+        glifo escuro (max<115) e descartava números CINZA sobre o papel
+        (Vitta: unidades livres impressas em cinza) — falso positivo."""
         if pix_vis is None:
             return True
         t = cel.num_tok
@@ -1969,11 +1981,19 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
         x0, x1 = int(b.x0 * esc_vis) - 1, int(b.x1 * esc_vis) + 1
         y0 = int(b.y0 * esc_vis) - 1
         y1 = int((b.y0 + 0.5 * b.height) * esc_vis) + 1
-        for x in range(max(0, x0), min(pix_vis.width, x1)):
-            for y in range(max(0, y0), min(pix_vis.height, y1)):
-                r, g, bl = pix_vis.pixel(x, y)[:3]
-                if max(r, g, bl) < 115:
-                    return True  # pixel de glifo escuro encontrado
+        pts = [(x, y)
+               for x in range(max(0, x0), min(pix_vis.width, x1))
+               for y in range(max(0, y0), min(pix_vis.height, y1))]
+        if not pts:
+            return True
+        # cor modal da região = fundo local (papel, célula ou balão)
+        cont = collections.Counter(pix_vis.pixel(x, y)[:3] for x, y in pts)
+        fundo = tuple(v / 255.0 for v in cont.most_common(1)[0][0])
+        for x, y in pts:
+            r, g, bl = pix_vis.pixel(x, y)[:3]
+            rgb = (r / 255.0, g / 255.0, bl / 255.0)
+            if delta_e(rgb, fundo) > 25:
+                return True  # glifo com contraste contra o fundo
         return False
 
     def _em_balao(cel, formas_fill, toks):
@@ -2000,6 +2020,7 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
         return False
 
     # --- regra de confiança: número precisa de área OU de célula pintada real
+    _rects_reais = [c2.rect for c2 in celulas if c2.tem_celula_real]
     confiantes = []
     for cel in celulas:
         t = cel.num_tok
@@ -2027,13 +2048,14 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
                 continue
             confiantes.append(cel)
         elif tem_area:
+            # número com área associada: glifos visíveis ⇒ unidade real.
+            # (o teste antigo de "balão/etiqueta" descartava números VISÍVEIS
+            # com área — ex.: faixas compartilhadas do Venice com rótulo
+            # "junta B"/"1 Quadra" por trás — e apagava unidades reais;
+            # números verdadeiramente encobertos já caem no teste acima.)
             if not cel.tem_celula_real and not _texto_escuro_visivel(cel):
                 avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — número encoberto "
                               "por outro elemento do desenho (sem célula própria)")
-                continue
-            if not cel.tem_celula_real and _em_balao(cel, fills_todos, toks):
-                avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — dentro de balão/"
-                              "etiqueta sobreposta ao mapa")
                 continue
             if not _numero_visivel(cel):
                 avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — número encoberto "
@@ -2042,7 +2064,11 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
             confiantes.append(cel)
         else:
             # grade no papel: números alinhados sem célula nem área (Solar
-            # Brasilis C pinta só as células vendidas; LIVRE fica sem rect)
+            # Brasilis C pinta só as células vendidas; LIVRE fica sem rect).
+            # 2ª chance: número perto de células reais (≤18 pt) e alinhado com
+            # a grade em janela larga — números deslocados do centro da célula
+            # (Venice 925/619) não podem ser perdidos; rótulos rotacionados
+            # ("TORRE 03") ficam longe das células e sem mesma linha/coluna.
             dig = t.dados["dig"]
             mesmos = [c2 for c2 in celulas
                       if len(c2.num_tok.dados["dig"]) == len(dig)]
@@ -2050,7 +2076,16 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
                             if c2 is not cel and
                             (abs(c2.num_tok.cx - t.cx) <= 2.0 or
                              abs(c2.num_tok.cy - t.cy) <= 2.0))
-            if len(mesmos) >= 4 and alinhados >= 2:
+            reais = _rects_reais
+            perto = any(dist_ret(r, t.bbox) <= 18.0 for r in reais)
+            # alinhamento de LINHA apenas (|Δcy|≤5): números deslocados do
+            # centro da célula continuam na linha da grade; rótulos de rodapé
+            # ("RUA 430") podem cair na coluna certa mas não na linha certa
+            alinh_largo = sum(1 for c2 in mesmos
+                              if c2 is not cel and
+                              abs(c2.num_tok.cy - t.cy) <= 5.0)
+            if len(mesmos) >= 4 and (alinhados >= 2 or
+                                     (perto and alinh_largo >= 2)):
                 cel.obs = (cel.obs + " célula sem preenchimento").strip()
                 confiantes.append(cel)
             else:
