@@ -1,0 +1,79 @@
+# Extrator de Disponibilidade (PDF vetorial → Excel/CSV)
+
+Extrai, de mapas de disponibilidade em **PDF vetorial**, a lista de unidades por
+pavimento/bloco com o status de cada uma — **sem IA e sem OCR**, 100% determinístico
+(palavras com coordenadas + retângulos preenchidos na ordem de pintura).
+
+## Uso
+
+```bash
+python extrator_disponibilidade.py mapa.pdf
+python extrator_disponibilidade.py mapa.pdf -o saida.xlsx --csv
+python extrator_disponibilidade.py mapa.pdf --config ajustes.json   # opcional
+```
+
+Dependências: `pip install -r requirements.txt` (PyMuPDF + openpyxl).
+
+## Saída (.xlsx)
+
+| Aba | Conteúdo |
+| --- | --- |
+| **Unidades** | Página, Bloco (se houver), Pavimento, Unidade, V, Cobertura, Área (m²), Status, Permutante (só quando aplicável), Observação |
+| **Resumo** | matriz pavimento × status + totais e área |
+| **Legenda** | tabela de conversão: rótulo original do PDF → status do Excel, cor (hex) e critério |
+| **Outras células** | células sem número (COB., GARDEN…) para nada ficar invisível |
+
+O `--csv` grava o mesmo conteúdo da aba Unidades em formato brasileiro (`;`,
+decimal com vírgula, UTF-8 BOM).
+
+## Padrão de status (Excel contém EXATAMENTE estes 3 valores)
+
+- **Disponível** — unidade livre (LIVRE, à venda…)
+- **Reservada** — reservada **ou fora de venda** (RESERVA, RESERVADO, UN. DECORADA,
+  TÉCNICA, BLOQUEADO…; e, no padrão de tons, amarelo/verde/bege/cinza)
+- **Vendida** — vendida (VENDIDO, VENDAS, QUITADO, CONTRATADO…; e, no padrão de
+  tons, azul/vermelho). **"VENDA DIRETA …" (canal de venda) é Vendida.**
+
+A aba **Legenda** mostra a conversão feita (rótulo original → status), o critério
+e o método de detecção.
+
+## Regra fixa de tons (legenda não vetorial)
+
+Quando a legenda está rasterizada (imagem/curvas) ou não cobre a cor de uma
+célula, decide a família do tom por HSV: **azul/vermelho → Vendida;
+amarelo/verde/bege/cinza → Reservada; branco/sem preenchimento → Disponível**.
+A família fica registrada na Observação e no critério da Legenda.
+
+## Ajustes por empreendimento (tabela no código, sem IA)
+
+`AJUSTES_EMPREENDIMENTO` no `extrator_disponibilidade.py` — o empreendimento é
+detectado pelo **nome do arquivo** (ou título vetorial do PDF):
+
+| Empreendimento | Exceção |
+| --- | --- |
+| **VENICE PARK** | verde (legenda PERMUTANTE) → **Disponível**; Excel/CSV ganham a coluna **Permutante** (`sim` = legenda PERMUTANTE, `não` = demais) |
+| **ILLUMINATO** | verde ("VENDA DIRETA SOLTEC") → **Vendida** |
+| **UNITÉ** | verde ("VENDA DIRETA SOLTEC") → **Vendida** |
+
+Para um novo empreendimento com regra própria, basta adicionar uma linha na tabela.
+
+## Estrutura
+
+| Arquivo | Papel |
+| --- | --- |
+| `extrator_disponibilidade.py` | extrator principal (v3 generalizado) |
+| `verificar.py` | QA determinístico por PDF: pixel (150 dpi) × status atribuído, completude vetorial e chips excluídos |
+| `regressao_referencia.py` | compara a extração fresh do PDF de referência com a planilha entregue |
+| `rodar_campanha.py` | roda o extrator em lote sobre uma pasta de PDFs |
+
+## Limitação
+
+Vale apenas para **PDF vetorial** (texto e desenho como objetos). PDF digitalizado
+(imagem) exige OCR e não garante 100% de precisão — fora do escopo.
+
+## Validação
+
+- Referência DEMARTINI (SQNW 303 PROJEÇÃO H): 84/84 unidades idênticas à planilha
+  entregue (`regressao_referencia.py`) — Disponível 24 · Vendida 56 · Reservada 4.
+- Campanha `rodar_campanha.py`: 19 mapas reais extraídos sem erro (entre eles
+  VENICE PARK com coluna Permutante, ILLUMINATO e UNITÉ com verde → Vendida).

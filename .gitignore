@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# Saídas locais
+*.xlsx
+*.csv
+!exemplo/*.xlsx
+!exemplo/*.csv
+
+# Sistema
+.DS_Store
+Thumbs.db
