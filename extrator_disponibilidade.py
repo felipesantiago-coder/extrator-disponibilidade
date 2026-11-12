@@ -791,6 +791,180 @@ def enriquecer_celulas(celulas, toks, formas_fill, cfg: Config):
             if d_melhor is None or d < d_melhor:
                 melhor, d_melhor = cel, d
         a.dados["dono"] = id(melhor) if (melhor is not None and d_melhor <= RAIO_MAX + 12) else None
+    # --- ARBITRAGEM DE POSSE DA ÁREA (metragem) --------------------------------
+    # Um token de área pode ser engolido pela faixa larga da célula vizinha
+    # (DEMARTINI 208/308: faixa do 206/310 cobre a coluna toda) ou, ficando
+    # órfão, cair no número errado (MOMENT 108/308/408; VENICE: cascatas
+    # linha a linha, 909→901, 908→909…). Se existe célula SEM ÁREA NENHUMA
+    # cujo número está EMPILHADO com o token (mesma coluna, 2-30 pt) e o dono
+    # atual não tem ligação espacial forte com o token, a posse passa para a
+    # célula carente. Nunca desloca valor de quem já exibe área própria:
+    # só preenche lacunas. Critérios (determinísticos, sem IA):
+    #   B1 dono sem ligação espacial com o token (|dx|>15 ou dy fora de 2..30)
+    #      e candidato "colado" (2<=dy<=12, |dx|<=16, intersecção >=50%);
+    #   B2 token flutua ACIMA do número do dono (>12 pt) — padrão invertido;
+    #   B3 dono já tem outro token empilhado próprio (LEGIT) e o candidato
+    #      está mais perto do token (dy<=12 e menor que a distância do dono);
+    #   B4 mesma linha: token entre o número do dono e o do candidato na
+    #      horizontal, com dono tendo token próprio empilhado.
+    own = {}
+    tem_area = set()  # id(cel) que já possuem algum token de área
+    for a in areas_todos:
+        d = a.dados.get("dono")
+        if d is None:
+            continue
+        for cel in celulas:
+            if id(cel) == d:
+                own[a.idx] = cel
+                tem_area.add(id(cel))
+                break
+
+    def _interx50(cel, a):
+        if cel.rect is None:
+            return True
+        r, wr = cel.rect, a.bbox
+        ix = min(r.x1, wr.x1) - max(r.x0, wr.x0)
+        return ix >= 0.5 * max(wr.x1 - wr.x0, 0.01)
+
+    # rects PRIVADOS (um único número de unidade) — contenção neles é forte
+    por_rect_enr = collections.defaultdict(list)
+    for cel in celulas:
+        if cel.tem_celula_real and cel.rect is not None:
+            por_rect_enr[id(cel.rect)].append(cel)
+    rects_privados = {k for k, v in por_rect_enr.items() if len(v) == 1}
+
+    def _geometria(cel, a):
+        dyb = abs(a.cy - cel.num_tok.cy)
+        dxb = abs(a.cx - cel.num_tok.cx)
+        if dyb <= 3.0:
+            return ("linha", dyb, dxb)     # mesma linha visual do número
+        if dxb > 16:
+            return None
+        if 2.0 <= dyb <= 12.0:
+            return ("hug", dyb, dxb)       # colado: empilhamento apertado
+        if 2.0 <= dyb <= 30.0:
+            return ("stacked", dyb, dxb)   # empilhado amplo
+        return None
+
+    def _legit(cel, exc_idx):
+        """O dono tem OUTRO token empilhado próprio (2..30 pt, |dx|<=16)?"""
+        for a in areas_todos:
+            if a.idx == exc_idx or own.get(a.idx) is not cel:
+                continue
+            if (2.0 <= abs(a.cy - cel.num_tok.cy) <= 30
+                    and abs(a.cx - cel.num_tok.cx) <= 16):
+                return True
+        return False
+
+    # Cadeias de posse (padrão xadrez do VENICE: token do 804 com o 803, do
+    # 803 com o 802, do 802 com o 801) precisam de MAIS DE UMA PASSADA: na
+    # 1ª, o vizinho certo ainda segura token alheio (não está carente); quando
+    # a 1ª passada esvazia o vizinho, a 2ª move o token dele. Um token pode
+    # mudar de dono MAIS DE UMA VEZ, mas cada mudança tem de MELHORAR
+    # ESTRITAMENTE a classe de ligação (hug > stacked > linha) ou a distância
+    # dentro da mesma classe — monotônico, sem oscilação.
+    _RANK_G = {"hug": 1, "stacked": 2, "linha": 3}
+    for _passada in range(4):
+        mudou = False
+        for a in sorted(areas_todos, key=lambda t: (round(t.cy, 1), t.cx)):
+            A = own.get(a.idx)
+            if A is None:
+                continue
+            carentes = []
+            cels_carentes = []
+            for cel in celulas:
+                if cel is A or id(cel) in tem_area:
+                    continue  # célula já tem área — nunca deslocar
+                g = _geometria(cel, a)
+                if g is not None:
+                    carentes.append((g, cel))
+                    cels_carentes.append(cel)
+            if not carentes:
+                continue
+            dxa = a.cx - A.num_tok.cx
+            dya = a.cy - A.num_tok.cy
+            legit = _legit(A, a.idx)
+            eleito = None
+            isento = False  # B4/B5b têm guardas próprias — ficam de fora do gate
+            # B1 — dono sem ligação espacial forte com o token → hug/stacked
+            if abs(dxa) > 15 or abs(dya) > 30 or abs(dya) < 2:
+                hs = [(g, c) for g, c in carentes if g[0] in ("hug", "stacked")]
+                if hs:
+                    eleito = min(hs, key=lambda gc: (gc[0][1], gc[0][2]))
+            # B2 — token ACIMA do número do dono (padrão invertido) → stacked
+            if eleito is None and (A.num_tok.cy - a.cy) > 12:
+                ss = [(g, c) for g, c in carentes if g[0] in ("hug", "stacked")]
+                if ss:
+                    eleito = min(ss, key=lambda gc: (gc[0][1], gc[0][2]))
+            # B3 — dono já tem token empilhado próprio e candidato está mais
+            # perto; SÓ quando o token NÃO está "hug" com o dono (|dya|<=12):
+            # token colado ao dono tem posse forte e não se desaloja
+            if eleito is None and legit and abs(dya) > 12:
+                hs = [(g, c) for g, c in carentes
+                      if g[0] in ("hug", "stacked")
+                      and g[1] <= 12 and g[1] < abs(dya)]
+                if hs:
+                    eleito = min(hs, key=lambda gc: (gc[0][1], gc[0][2]))
+            # B5 — dono com ligação fraca (12 < |dya| <= 30) e candidato próximo;
+            # transfere apenas se o dono ficar com OUTRO token (não esvazia)
+            if eleito is None and 12 < abs(dya) <= 30:
+                hs = [(g, c) for g, c in carentes if g[0] == "hug" and g[1] <= 12]
+                if hs and any(own.get(t2.idx) is A and t2.idx != a.idx
+                              for t2 in areas_todos):
+                    eleito = min(hs, key=lambda gc: (gc[0][1], gc[0][2]))
+            # B5b — token contido no RECT PRIVADO de célula carente (1 número
+            # só; faixas largas compartilhadas não contam) e dono com ligação
+            # fraca, ficando com outro token: Venice p9, '53,46' dentro do
+            # rect do 225 era levado pelo 226 (sem rect) a 19 pt
+            if eleito is None and (abs(dya) > 12 or abs(dxa) > 15):
+                cs = [(c.num_tok.cy, c) for c in cels_carentes
+                      if c.tem_celula_real and c.rect is not None
+                      and id(c.rect) in rects_privados
+                      and contem_total(c.rect, a.bbox, folga=1.5)]
+                if cs and any(own.get(t2.idx) is A and t2.idx != a.idx
+                              for t2 in areas_todos):
+                    eleito = (None, min(cs, key=lambda t_: t_[0])[1])
+            # B4 — mesma linha do número, token entre candidato e dono; só quando
+            # o token TAMBÉM está na linha do dono (dya<=4.5): se o token está
+            # empilhado sob o dono (dya 5-15), ele já tem dono legítimo.
+            if eleito is None and legit and abs(dya) <= 4.5:
+                ls = [(g, c) for g, c in carentes if g[0] == "linha"
+                      and min(c.num_tok.cx, A.num_tok.cx) < a.cx
+                      < max(c.num_tok.cx, A.num_tok.cx)]
+                if ls:
+                    eleito = min(ls, key=lambda gc: (gc[0][2], gc[0][1]))
+                    isento = True
+            if eleito is None:
+                continue
+            B = eleito[1]
+            # melhoria estrita (só para B1/B2/B3/B5 — B4/B5b têm guardas
+            # próprias): a nova ligação tem de ser de classe melhor (hug <
+            # stacked < linha) ou, na mesma classe, mais perto — o token pode
+            # migrar em cadeia (208->203->207) sem oscilar
+            if eleito[0] is not None and not isento:
+                g_new = eleito[0]
+                s_new = (_RANK_G[g_new[0]], g_new[1], g_new[2])
+                g_cur = _geometria(A, a)
+                s_cur = ((9, 10 ** 6, 10 ** 6) if g_cur is None
+                         else (_RANK_G[g_cur[0]], g_cur[1], g_cur[2]))
+                if s_new >= s_cur:
+                    continue
+            own[a.idx] = B
+            mudou = True
+            if a in A.toks:
+                A.toks.remove(a)
+            B.toks.append(a)
+            a.dados["dono"] = id(B)
+            tem_area.add(id(B))
+            # se o dono anterior ficou sem nenhum token, volta a ser carente
+            if not any(c is A for c in own.values()):
+                tem_area.discard(id(A))
+        if not mudou:
+            break
+    # a arbitragem pode ter movido tokens entre grupos: o valor provisório
+    # da 1ª varredura fica obsoleto — recalcula a partir da posse final
+    for cel in celulas:
+        cel.area = None
     for cel in celulas:
         minhas = [a for a in areas_todos if a.dados.get("dono") == id(cel)]
         if minhas:
@@ -2430,12 +2604,47 @@ def juntar_legendas(itens, cfg: Config):
     return saida
 
 
+def reclassificar_areas_ponto(toks):
+    """Área escrita com PONTO no PDF ("32.56" sob a unidade 418 do Venice,
+    vizinhos "33,49"/"53,46" com vírgula): o classificador toma decimal com
+    ponto por código de unidade ("12.05") e a área se perde. Dois critérios
+    determinísticos (sem IA):
+      1) o token está numa LINHA DE ÁREAS — 2+ áreas de vírgula coladas
+         (|Δcy|<=4.5, |Δx|<=60) na mesma linha;
+      2) o VALOR do token é igual ao de alguma área de vírgula da página E o
+         token está empilhado sob um número de unidade (1-15 pt, |Δx|<=16).
+    """
+    areas_virgula = [t for t in toks if t.tipo == "area" and "," in t.texto]
+    valores = set()
+    for a in areas_virgula:
+        v = a.dados.get("v")
+        if v is not None:
+            valores.add(round(v, 2))
+    for t in toks:
+        txt = t.texto.strip()
+        if t.tipo != "unidade" or not re.fullmatch(r"\d{1,3}\.\d{2}", txt):
+            continue
+        viz = [a for a in areas_virgula
+               if abs(a.cy - t.cy) <= 4.5 and abs(a.cx - t.cx) <= 60]
+        nums = [n for n in toks if n.tipo == "unidade"
+                and 1.0 <= t.bbox.y0 - n.bbox.y1 <= 15.0
+                and abs(t.cx - n.cx) <= 16.0]
+        try:
+            v = float(txt)
+        except ValueError:
+            continue
+        if len(viz) >= 2 or (round(v, 2) in valores and nums):
+            t.tipo = "area"
+            t.dados = {"v": v, "suf": ""}
+
+
 def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
     """Passada 1 (independente da legenda): células, confiança, blocos, pav."""
     words = page.get_text("words")
     formas_fill, formas_all, fills_todos = formas_da_pagina(page)
     toks = classificar(words, cfg)
     promover_letra_prefixo(toks)
+    reclassificar_areas_ponto(toks)
     cel_por_num = achar_celulas(toks, formas_fill,
                                 largura_max=0.55 * page.rect.width)
     celulas = montar_celulas(toks, formas_fill, cel_por_num)

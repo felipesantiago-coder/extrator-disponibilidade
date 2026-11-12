@@ -45,6 +45,44 @@ A origem do status é auditável linha a linha na planilha:
 4. **Célula sem preenchimento** (papel branco) → `Disponível`; a Observação
    registra "célula sem preenchimento" quando isso acontece.
 
+### Integridade das áreas (metragem) — v1.8
+
+Auditoria automatizada da **metragem** nos 19 mapas encontrou e corrigiu
+um defeito real: em layouts com faixas desenhadas de uma vez (uma faixa
+cobre 2+ colunas) ou com células "grade no papel" (sem retângulo próprio),
+o token da área podia ser **engolido pela célula vizinha** — a unidade
+ficava com a área vazia (caso relatado: DEMARTINI 208/308, que o PDF
+mostra como 86,35) ou, pior, com a área do vizinho.
+
+Correção — **arbitragem de posse da área**, determinística, sem IA:
+
+- Um token de área só muda de dono para preencher célula **sem área
+  nenhuma**, e só quando o dono atual tem ligação espacial fraca com ele
+  (longe em x, ou flutuando acima do número, ou o dono já tem outro token
+  empilhado próprio);
+- o candidato tem de estar **empilhado com o token** (mesma coluna,
+  2-30 pt) ou contido no **rect privado** da célula (faixas largas
+  compartilhadas não contam);
+- cada mudança tem de **melhorar estritamente** a ligação (colado >
+  empilhado > mesma linha) — cadeias de posse em xadrez (token do 804 com
+  o 803, do 803 com o 802…) se resolvem em passadas sucessivas;
+- **área escrita com PONTO** ("32.56" em vez de "32,56", Venice Park) deixa
+  de virar código de unidade fantasma: ela é reconhecida como área por
+  contexto de linha ou por valor igual ao de uma área com vírgula da página;
+- unidades antes descartadas por "sem área" (célula sem preenchimento em
+  grade no papel) **voltam à planilha** quando recuperam a área.
+
+Resultado da auditoria nos 19 mapas: **141 células recuperaram a área**
+(DEMARTINI 208/308 = 86,35; PORTAL DO PARQUE II 903/906; MOMENT
+108/203/308/408; UNION 107/132/232/332; Villa Bianco 102/302/304/402/602;
+VENICE PARK 118 células), **31 valores trocados entre vizinhos corrigidos**,
+**0 status alterado**, 3 códigos fantasma eliminados (derivados de áreas
+com ponto) e 2 unidades reais recuperadas (VENICE 206-C1 e 305-C1). Células
+que ficam sem área agora são **genuinamente sem área no PDF** (conferido
+pixel a pixel no render).
+
+---
+
 ### Integridade das unidades, blocos e pavimentos (v1.7)
 
 Auditoria automatizada dos 19 mapas de teste confirmou: **nenhuma unidade
@@ -102,7 +140,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.7.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.8.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -222,7 +260,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.7) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.8) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,
