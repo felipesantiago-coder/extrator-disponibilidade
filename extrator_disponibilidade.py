@@ -347,11 +347,13 @@ def classificar(words, cfg: Config):
 
     m2_idx = {t.idx for t in toks if RE_M2.match(t.texto.strip())}
 
-    def m2_mesma_linha(t: Tok, so_linha=False) -> bool:
+    def m2_mesma_linha(t: Tok, so_linha=False, direita=False) -> bool:
         for j in m2_idx:
             o = toks[j]
             if o.idx == t.idx:
                 continue
+            if direita and o.cx < t.cx:
+                continue   # "m²) 4": o m² vem ANTES do número — não é área
             if abs(o.cy - t.cy) <= 4.5 and abs(o.cx - t.cx) <= 16.0:
                 return True
             if so_linha:
@@ -370,7 +372,9 @@ def classificar(words, cfg: Config):
             t.tipo = "marcador"; t.dados = {"marcador": "COB"}; continue
         if up in {"V", "VARANDA"} and len(limpo) <= 7:
             t.tipo = "marcador"; t.dados = {"marcador": "V"}; continue
-        if up in {"GARDEN", "GARDENS"}:
+        if up.startswith("GARD") and len(limpo) <= 10:
+            # GARDEN/GARDENS e variações com erro de digitação do próprio PDF
+            # ("GARDEM", Vitta A) — marcador de fração sem numeração própria
             t.tipo = "marcador"; t.dados = {"marcador": "GARDEN"}; continue
         if RE_M2.match(txt):
             t.tipo = "m2"; continue
@@ -390,7 +394,7 @@ def classificar(words, cfg: Config):
         if "," not in txt and "." not in txt and limpo.isdigit():
             # inteiro + m² na MESMA linha → área (ex.: "35 m²"); m² APENAS na
             # mesma linha — "320" com m² empilhado abaixo é número de unidade
-            if len(limpo) <= 3 and m2_mesma_linha(t, so_linha=True):
+            if len(limpo) <= 3 and m2_mesma_linha(t, so_linha=True, direita=True):
                 t.tipo = "area"; t.dados = {"v": float(limpo)}; continue
             mu = ure.match(limpo)
             if mu and 2 <= len(limpo) <= 4:
@@ -801,28 +805,285 @@ def enriquecer_celulas(celulas, toks, formas_fill, cfg: Config):
 # ----------------------------------------------------------------------------
 # Blocos
 # ----------------------------------------------------------------------------
+_MESES = {"JANEIRO", "FEVEREIRO", "MARCO", "ABRIL", "MAIO", "JUNHO", "JULHO",
+          "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO",
+          "JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO",
+          "SET", "OUT", "NOV", "DEZ"}
+
+
+def _palavra_vertical(x0, y0, x1, y1, w):
+    """Palavra rotacionada 90° (altura ≫ largura, comprida): 'TORRE' escrito
+    de cima para baixo ao lado do código da torre (Venice Park C1/C2)."""
+    return (y1 - y0) > 1.6 * (x1 - x0) and (y1 - y0) > 8.0 and len(w) >= 4
+
+
 def detectar_blocos(words, titulo_bloco: str | None):
-    """Rótulos 'BLOCO A' / 'Bloco - B' / 'TORRE C1' com posição."""
+    """Rótulos 'BLOCO A' / 'Bloco - B' / 'TORRE C1' com posição.
+
+    - Palavras VERTICAIS não entram em linhas horizontais: antes, o 'TORRE'
+      rotacionado caía na mesma faixa de y de um número de unidade e formava
+      rótulos falsos ('TORRE 602', 'TORRE 25') que roubavam células da torre;
+    - Passada VERTICAL própria: palavra-chave rotacionada + código encostado
+      acima/abaixo com sobreposição de x → 'TORRE C1';
+    - Linhas com MÊS (quadro 'Data de Entrega: … JUNHO 2022') não geram
+      rótulo: o 'Bloco D1' dentro do quadro de datas roubava células reais.
+    """
     linhas = {}
+    verticais = []
     for x0, y0, x1, y1, w, *rest in words:
+        if _palavra_vertical(x0, y0, x1, y1, w):
+            verticais.append((x0, y0, x1, y1, w))
+            continue
         chave = round(y0 / 3.0)
         linhas.setdefault(chave, []).append((x0, y0, x1, y1, w))
     rotulos = []
     for chave, itens in linhas.items():
         itens.sort()
-        txt = " ".join(w for *_, w in itens)
-        for m in RE_BLOCO.finditer(txt):
-            # bbox do trecho casado
-            prefixo = txt[:m.start()].count(" ")
-            sufixo = txt[:m.end()].count(" ")
-            if prefixo < len(itens):
-                x0 = itens[prefixo][0]; y0 = itens[prefixo][1]
-                x1 = itens[min(sufixo, len(itens) - 1)][2]
-                y1 = itens[min(sufixo, len(itens) - 1)][3]
-                rotulos.append({"texto": f"{m.group(1).upper()} {m.group(2).upper()}",
-                                "tipo": m.group(1).upper(),
-                                "rect": fitz.Rect(x0, y0, x1, y1)})
+        # segmentos: rótulos lado a lado na MESMA linha ("BLOCO A - 2º PAV
+        #   [vão grande]   BLOCO C - 3º PAV", UNION) são frases independentes;
+        # descrições contíguas ficam num segmento só ("LAJE TÉCNICA - BLOCO D")
+        segs = [[itens[0]]]
+        for it in itens[1:]:
+            if it[0] - segs[-1][-1][2] > 40.0:
+                segs.append([it])
+            else:
+                segs[-1].append(it)
+        for seg in segs:
+            txt = " ".join(w for *_, w in seg)
+            if any(normaliza(w) in _MESES for *_, w in seg):
+                continue                      # quadro de datas, não rótulo
+            for m in RE_BLOCO.finditer(txt):
+                # match precedido de 2+ palavras descritivas (alfabéticas, sem
+                # dígitos, sem palavra-chave de bloco) é descrição/título, não
+                # rótulo: "LAJE TÉCNICA - BLOCO D" da UNION. Números e códigos
+                # não contam — os rótulos TORRE D1/D2 do Venice dividem a
+                # linha com códigos de célula ("817 810 TORRE D1 805 TORRE
+                # D2") e o próprio par "TORRE D1" não pode contar como
+                # descrição do "TORRE D2" seguinte; "CRNW 511 - BLOCO A",
+                # "DISPONIBILIDADE - BLOCO B" e "CASAS · BLOCO A" (1 palavra
+                # descritiva antes) continuam valendo.
+                if len([p for p in txt[:m.start()].split()
+                        if len(p) >= 2
+                        and any(ch.isalpha() for ch in p)
+                        and not any(ch.isdigit() for ch in p)
+                        and normaliza(p) not in
+                        {"-", "–", "—", "·", "•", "|", ":",
+                         "BLOCO", "TORRE", "ETAPA"}]) >= 2:
+                    continue
+                # "BLOCO A LOTE 1": título de página (bloco + lote), não rótulo
+                if re.search(r"LOTE\b", txt[m.end():m.end() + 14],
+                             re.I):
+                    continue
+                # bbox do trecho casado
+                prefixo = txt[:m.start()].count(" ")
+                sufixo = txt[:m.end()].count(" ")
+                if prefixo < len(seg):
+                    x0 = seg[prefixo][0]; y0 = seg[prefixo][1]
+                    x1 = seg[min(sufixo, len(seg) - 1)][2]
+                    y1 = seg[min(sufixo, len(seg) - 1)][3]
+                    # declaração de pavimento no título ("BLOCO D - 1º PAVIMENTO",
+                    # "BLOCO B - MEZANINO"): desempata células de códigos iguais
+                    # em mapas lado a lado (UNION p2: as células do 1º pav do
+                    # Bloco D encostam no rótulo MEZANINO do Bloco B)
+                    cauda = txt[m.end():]
+                    pav_txt = None
+                    mp = re.search(r"(\d{1,2})\s*[ºo°]?\s*PAV", cauda, re.I)
+                    if mp:
+                        pav_txt = int(mp.group(1))
+                    else:
+                        mt = re.search(r"MEZANINO|TÉRREO|TERREO|COBERTURA",
+                                       normaliza(cauda))
+                        if mt:
+                            pav_txt = normaliza(mt.group(0))
+                            if pav_txt == "TERREO":
+                                pav_txt = "TÉRREO"
+                    rotulos.append({"texto": f"{m.group(1).upper()} {m.group(2).upper()}",
+                                    "tipo": m.group(1).upper(),
+                                    "pav_txt": pav_txt,
+                                    "rect": fitz.Rect(x0, y0, x1, y1)})
+    # --- rótulos verticais: palavra-chave rotacionada + código encostado ---
+    for x0, y0, x1, y1, w in verticais:
+        kw = w.strip(" .:,;").upper()
+        if kw not in ("BLOCO", "TORRE", "ETAPA"):
+            continue
+        comp = None; dcomp = None
+        for x2, y2, x22, y22, w2, *rest in words:
+            if (x2, y2, x22, y22, w2) == (x0, y0, x1, y1, w):
+                continue
+            ov = min(x1, x22) - max(x0, x2)
+            if ov < 0.4 * min(x1 - x0, x22 - x2):
+                continue
+            w2n = w2.strip(" .:,;")
+            if "," in w2 or len(w2n) > 4 or \
+                    not re.fullmatch(r"[A-Za-z0-9]{1,4}", w2n):
+                continue
+            abaixo = y2 >= y1
+            gap = (y2 - y1) if abaixo else (y0 - y22)
+            if gap < -2.0 or gap > 8.0:
+                # 'Bloco - C' vertical: um traço '-' entre a palavra-chave e o
+                # código — aceita código até 16 pt se o vão contém só símbolos
+                if gap < -2.0 or gap > 16.0:
+                    continue
+                lo, hi = (y1, y2) if abaixo else (y22, y0)
+                meio = [ww for a, b2, c2, d2, ww, *r2 in words
+                        if ww not in (w, w2)
+                        and min(x1, c2) - max(x0, a) >= 0.4 * min(x1 - x0, c2 - a)
+                        and lo - 0.5 <= b2 and d2 <= hi + 0.5
+                        and not re.fullmatch(r"[A-Za-z0-9]+", ww.strip(" .:,;"))]
+                if not meio:
+                    continue
+            if dcomp is None or gap < dcomp:
+                comp, dcomp = (x2, y2, x22, y22, w2n), gap
+        rect_v = fitz.Rect(x0, y0, x1, y1)
+        texto = kw
+        if comp is not None:
+            texto = f"{kw} {comp[4].upper()}"
+            rect_v |= fitz.Rect(comp[0], comp[1], comp[2], comp[3])
+        rotulos.append({"texto": texto, "tipo": kw, "pav_txt": None,
+                        "rect": rect_v})
     return rotulos, titulo_bloco
+
+
+RE_NOME_CODIGO = re.compile(r"^(TORRE|BLOCO|ETAPA)\s+([A-Z0-9]{1,3})$")
+BLOCOS_NUOS = {"TORRE", "BLOCO", "ETAPA", ""}
+
+
+def reconciliar_blocos(preps, avisos):
+    """Reconcilia o nome do bloco pela FAMÍLIA DE CÓDIGOS das unidades.
+
+    Dois defeitos que a geometria sozinha não resolve em mapas com uma
+    página por pavimento e as mesmas torres repetidas (ex.: Venice Park):
+      1. página sem o código da torre — o rótulo vertical existe ('TORRE')
+         mas o nome fica sem o código ('C1') e a mesma torre muda de nome
+         entre páginas;
+      2. torre sem rótulo na página — as células caem no rótulo vizinho
+         ('TORRE D2' recebendo células da TORRE C3).
+    A família de códigos identifica a torre: os sufixos dos códigos
+    (1010 → 10) se repetem de página em página e cada torre ocupa posição
+    própria no layout. Regras determinísticas, sem IA:
+      - referência: bloco com código presente em ≥3 páginas; sufixo legítimo
+        se aparece em ≥2 páginas diferentes;
+      - suspeitas: bloco nu ('TORRE'/'BLOCO'/'ETAPA'/vazio) ou célula cujo
+        (comprimento, sufixo) não é legítimo no bloco dela;
+      - suspeitas são agrupadas por proximidade vertical (mesma torre) e o
+        grupo só é renomeado se ≥60% dos códigos casarem com UMA torre de
+        referência que também seja a mais próxima pela posição no layout.
+    """
+    nuvem = collections.defaultdict(lambda: collections.defaultdict(list))
+    for prep in preps:
+        W = prep["page"].rect.width or 1.0
+        H = prep["page"].rect.height or 1.0
+        for cel in prep["celulas"]:
+            n = cel.num_tok.dados.get("numero", "")
+            if not n.isdigit():
+                continue
+            nuvem[cel.bloco or ""][prep["pno"]].append(
+                (cel.num_tok.cx / W, cel.num_tok.cy / H,
+                 len(n), int(n) % 100, cel))
+    ref, posm = {}, {}
+    for b, por_pag in nuvem.items():
+        if not RE_NOME_CODIGO.match(b) or len(por_pag) < 3:
+            continue
+        cont = collections.Counter()
+        for lst in por_pag.values():
+            for ls in {(l, s) for _, _, l, s, _ in lst}:
+                cont[ls] += 1
+        ref[b] = {ls for ls, k in cont.items() if k >= 2}
+        posm[b] = {p: (sum(x for x, _, _, _, _ in lst) / len(lst),
+                       sum(y for _, y, _, _, _ in lst) / len(lst))
+                   for p, lst in por_pag.items()}
+
+    def dist_pos(b, xn, yn):
+        melhor = None
+        for px, py in posm.get(b, {}).values():
+            d = ((px - xn) ** 2 + (py - yn) ** 2) ** 0.5
+            if melhor is None or d < melhor:
+                melhor = d
+        return melhor
+
+    sus = collections.defaultdict(list)
+    for b, por_pag in nuvem.items():
+        nu = b.strip().upper()
+        for pág, lst in por_pag.items():
+            for xn, yn, l, s, cel in lst:
+                if nu in BLOCOS_NUOS or (b in ref and (l, s) not in ref[b]):
+                    sus[pág].append((yn, xn, cel, b, l, s))
+    renomeadas = 0
+    for pág, itens in sus.items():
+        itens.sort()
+        clusters, atual = [], [itens[0]]
+        for it in itens[1:]:
+            if it[0] - atual[-1][0] > 0.05:      # ~30 pt: outra torre
+                clusters.append(atual)
+                atual = [it]
+            else:
+                atual.append(it)
+        clusters.append(atual)
+        for cl in clusters:
+            cand = {}
+            for _, xn, _, b, l, s in cl:
+                for T, legit in ref.items():
+                    if T != b and (l, s) in legit:
+                        cand[T] = cand.get(T, 0) + 1
+            if not cand:
+                continue
+            xm = sum(x for _, x, _, _, _, _ in cl) / len(cl)
+            ym = sum(y for y, _, _, _, _, _ in cl) / len(cl)
+            dpos = {T: dist_pos(T, xm, ym) for T in cand}
+            if any(d is None for d in dpos.values()):
+                continue
+            # só candidatos na banda de posição da torre (os códigos se
+            # repetem entre torres — a posição no layout é o discriminador)
+            dmin = min(dpos.values())
+            banda = max(3.0 * dmin, 0.03)
+            perto = [T for T, d in dpos.items() if d <= banda]
+            if not perto:
+                continue
+            # dentro da banda, vence a maioria de votos; empate → não mexe
+            v_max = max(cand[T] for T in perto)
+            top = [T for T in perto if cand[T] == v_max]
+            if len(top) != 1 or v_max < 0.6 * len(cl):
+                continue
+            T = top[0]
+            origem = cl[0][3]
+            if origem in posm and dpos[T] >= dist_pos(origem, xm, ym):
+                continue                          # posição favorece o nome atual
+            for _, _, cel, b, _, _ in cl:
+                if cel.bloco != T:
+                    cel.bloco = T
+                    cel.obs = (cel.obs + " bloco reconciliado pela família "
+                               f"de códigos (era {b or '—'})").strip()
+                    renomeadas += 1
+    # página com UM único nome de bloco: as células sem bloco herdam esse
+    # nome (mapa de um bloco só — o rótulo longe de parte das células não
+    # pode deixá-las sem bloco; ex. Solar Brasilis B/C). Com um só nome no
+    # DOCUMENTO inteiro (mapa de 2 páginas, Solar B), preenche também as
+    # páginas sem rótulo algum.
+    todos_os_nomes = set()
+    por_pag = {}
+    for prep in preps:
+        nomes, sem = por_pag.get(prep["pno"], (set(), []))
+        for cel in prep["celulas"]:
+            if cel.bloco:
+                nomes.add(cel.bloco)
+                todos_os_nomes.add(cel.bloco)
+            else:
+                sem.append(cel)
+        por_pag[prep["pno"]] = (nomes, sem)
+    for pno, (nomes, sem) in por_pag.items():
+        if len(nomes) == 1:
+            alvo = next(iter(nomes))
+        elif len(todos_os_nomes) == 1:
+            alvo = next(iter(todos_os_nomes))
+        else:
+            alvo = None
+        if alvo is not None:
+            for cel in sem:
+                cel.bloco = alvo
+    if renomeadas:
+        avisos.append(f"{renomeadas} célula(s) com bloco reconciliado pela "
+                      "família de códigos das unidades")
+    return renomeadas
 
 
 def titulo_da_pagina(page):
@@ -845,13 +1106,86 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
     distintos = {r["texto"].upper() for r in rotulos}
     teto = None if len(distintos) >= 2 else 260.0
 
+    # Mapa-pirâmide com UM rótulo BLOCO centrado sob a grade e rótulos TORRE
+    # nas bordas (QPG: "BLOCO 1" embaixo, "TORRE 03" vertical à esquerda):
+    # o rótulo BLOCO é o dono de topo da página e os rótulos TORRE verticais
+    # só disputam as células dentro da própria banda vertical (± 45 pt) — sem
+    # isso o "TORRE 03" do pav. 1 alcançava metade dos pavimentos de cima por
+    # ser o rótulo mais próximo, e o nome real do prédio perdia essas células.
+    dono_de_topo = None
+    _blocos_kw = [r for r in rotulos if r.get("tipo") == "BLOCO"]
+    if (len(_blocos_kw) == 1
+            and any(r.get("tipo") == "TORRE" for r in rotulos) and celulas):
+        _xs0 = min(c.num_tok.x0 for c in celulas)
+        _xs1 = max(c.num_tok.x1 for c in celulas)
+        _r0 = _blocos_kw[0]
+        _centro_rot = (_r0["rect"].x0 + _r0["rect"].x1) / 2
+        _centro_grid = (_xs0 + _xs1) / 2
+        if abs(_centro_rot - _centro_grid) <= 0.10 * max(_xs1 - _xs0, 1.0):
+            dono_de_topo = _r0
+
+    def candidato(r, cel):
+        if dono_de_topo is None or r is dono_de_topo:
+            return True
+        rect = r["rect"]
+        if rect.height <= rect.width:
+            return True
+        return rect.y0 - 45.0 <= cel.num_tok.cy <= rect.y1 + 45.0
+
+    # distância efetiva: o título que DECLARA o pavimento da célula
+    # ("BLOCO D - 1º PAVIMENTO" para códigos 1xx) ganha bônus; o que declara
+    # pavimento DIFERENTE (ou andar nomeado, "MEZANINO") perde — desempata
+    # células na costura entre mapas lado a lado. O bônO vale SÓ dentro da
+    # TIRA do rótulo (as bandas de células separadas por vão > 25 pt): sem
+    # isso o título "1º PAV" da tira de cima puxava as células 1xx da tira
+    # de baixo (UNION p2).
+    competicao = len(distintos) >= 2
+    bandas_t = _bandas_de(celulas, altura_tip=16.0)
+    banda_range = []
+    banda_de_cel = {}
+    for i, b in enumerate(bandas_t):
+        banda_range.append((min(c.num_tok.cy for c in b),
+                            max(c.num_tok.cy for c in b)))
+        for c in b:
+            banda_de_cel[id(c)] = i
+
+    def banda_de_y(y):
+        melhor, d_m = None, None
+        for i, (a, b2) in enumerate(banda_range):
+            d = max(a - y, y - b2, 0.0)
+            if d_m is None or d < d_m:
+                melhor, d_m = i, d
+        return melhor
+
+    banda_rotulo = {id(r): banda_de_y((r["rect"].y0 + r["rect"].y1) / 2)
+                    for r in rotulos}
+
+    def dist_ef(r, cel):
+        d = dist_ret(r["rect"], cel.num_tok.bbox)
+        ir = banda_rotulo.get(id(r))
+        ic = banda_de_cel.get(id(cel))
+        if competicao and ir is not None and ic is not None:
+            pt = r.get("pav_txt")
+            dig = cel.num_tok.dados.get("dig") or ""
+            pref = dig[:-2] if len(dig) >= 3 else None
+            if pt is not None and pref and pref.isdigit():
+                pref_i = int(pref)
+                delta_b = abs(ir - ic)
+                if pt == pref_i and delta_b <= 1:
+                    d -= 500.0 if delta_b == 0 else 250.0
+                elif pt != pref_i and delta_b <= 1:
+                    d += 500.0
+        return d
+
     # 1ª passada: rótulo mais próximo de cada célula
     vencedor = {}
     for cel in celulas:
         melhor, d_melhor = None, None
         for r in rotulos:
-            d = dist_ret(r["rect"], cel.num_tok.bbox)
-            if teto is not None and d > teto:
+            if not candidato(r, cel):
+                continue
+            d = dist_ef(r, cel)
+            if teto is not None and dist_ret(r["rect"], cel.num_tok.bbox) > teto:
                 continue
             if d_melhor is None or d < d_melhor:
                 melhor, d_melhor = r, d
@@ -902,10 +1236,10 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
             excluir = soltos.get(id(cel))
             melhor, d_melhor = None, None
             for r in rotulos:
-                if r is excluir:
+                if r is excluir or not candidato(r, cel):
                     continue
-                d = dist_ret(r["rect"], cel.num_tok.bbox)
-                if teto is not None and d > teto:
+                d = dist_ef(r, cel)
+                if teto is not None and dist_ret(r["rect"], cel.num_tok.bbox) > teto:
                     continue
                 if d_melhor is None or d < d_melhor:
                     melhor, d_melhor = r, d
@@ -927,6 +1261,47 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
             if cheio:
                 cel.bloco = cheio
 
+    # COSTURA ENTRE MAPAS LADO A LADO (UNION): na corrida de células de uma
+    # banda, as células da borda de um mapa recebiam o rótulo vizinho e os
+    # códigos delas ("305"…) duplicavam os do mapa de cima. O prefixo do
+    # código (dígitos do pavimento) é a assinatura da família: dentro de uma
+    # banda, se o prefixo da célula difere do prefixo DOMINANTE das células
+    # do PRÓPRIO bloco, ela pertence ao outro mapa — vence o rótulo com
+    # maioria NO grupo do prefixo dela. Em mapas com um prefixo só (Venice:
+    # todos os pavimentos 9xx lado a lado) a regra não mexe.
+    if len(distintos) >= 2 and celulas:
+        def _prefixo(c):
+            dig = c.num_tok.dados.get("dig") or ""
+            return dig[:-2] if len(dig) >= 3 else None
+        for banda in _bandas_de(celulas, altura_tip=16.0):
+            por_prefixo = collections.defaultdict(list)
+            for c in banda:
+                p = _prefixo(c)
+                if p is not None and c.bloco:
+                    por_prefixo[p].append(c)
+            for p, grupo in por_prefixo.items():
+                if len(grupo) < 3:
+                    continue
+                cont = collections.Counter(c.bloco for c in grupo)
+                if len(cont) < 2:
+                    continue
+                (maj, n_maj), = cont.most_common(1)
+                if n_maj <= sum(v for k, v in cont.items() if k != maj):
+                    continue            # sem maioria clara — não mexe
+                # o bloco minoritário do grupo tem família dominante diferente?
+                dominante = {}
+                for L in cont:
+                    propios = [c for c in banda if c.bloco == L]
+                    cps = collections.Counter(
+                        _prefixo(c) for c in propios if _prefixo(c) is not None)
+                    if cps:
+                        dominante[L], _ = cps.most_common(1)[0]
+                for c in grupo:
+                    if c.bloco != maj and dominante.get(c.bloco) not in (None, p):
+                        c.obs = (c.obs + " bloco ajustado pela família de "
+                                 "códigos da corrida").strip()
+                        c.bloco = maj
+
 
 # ----------------------------------------------------------------------------
 # Pavimentos
@@ -946,7 +1321,11 @@ def _bandas_de(celulas, altura_tip):
 
 
 def detectar_cabecalhos(words):
-    """Cabeçalhos 'Nº PAVIMENTO' / 'TÉRREO' / 'COBERTURA' com posição."""
+    """Cabeçalhos 'Nº PAVIMENTO' / 'TÉRREO' / 'COBERTURA' com posição.
+
+    A linha é partida em segmentos por vão horizontal (> 40 pt): seções lado
+    a lado têm cabeçalhos na MESMA linha (Villa Bianco: "5º PAVIMENTO  …
+    TÉRREO") e um só match comia o outro."""
     linhas = {}
     for x0, y0, x1, y1, w, *rest in words:
         chave = round(y0 / 4.0)
@@ -954,19 +1333,29 @@ def detectar_cabecalhos(words):
     cab = []
     for chave, itens in linhas.items():
         itens.sort()
-        txt = " ".join(w for *_, w in itens)
-        m = RE_CAB_PAV.search(txt)
-        if not m:
-            continue
-        x0 = itens[0][0]; x1 = itens[-1][2]
-        y0 = itens[0][1]; y1 = max(i[3] for i in itens)
-        if m.group("t"):
-            val = normaliza(m.group("t"))
-            if val == "TERREO":
-                val = "TÉRREO"
-        else:
-            val = int(m.group("n"))
-        cab.append({"valor": val, "rect": fitz.Rect(x0, y0, x1, y1)})
+        segs = [[itens[0]]]
+        for it in itens[1:]:
+            if it[0] - segs[-1][-1][2] > 40.0:
+                segs.append([it])
+            else:
+                segs[-1].append(it)
+        for seg in segs:
+            txt = " ".join(w for *_, w in seg)
+            for m in RE_CAB_PAV.finditer(txt):
+                prefixo = txt[:m.start()].count(" ")
+                sufixo = txt[:m.end()].count(" ")
+                if prefixo >= len(seg):
+                    continue
+                x0 = seg[prefixo][0]; y0 = seg[prefixo][1]
+                x1 = seg[min(sufixo, len(seg) - 1)][2]
+                y1 = max(i[3] for i in seg)
+                if m.group("t"):
+                    val = normaliza(m.group("t"))
+                    if val == "TERREO":
+                        val = "TÉRREO"
+                else:
+                    val = int(m.group("n"))
+                cab.append({"valor": val, "rect": fitz.Rect(x0, y0, x1, y1)})
     return cab
 
 
@@ -1038,6 +1427,19 @@ def definir_pavimentos(celulas, words, page_h):
                     c.obs = (c.obs + " código curto").strip()
         for c in celulas:
             c.pav = c.pav_dig
+        # códigos curtos ainda sem pavimento sob cabeçalho 'TERREO' — ex.
+        # Villa Bianco, seção TERREO com unidades "A 1"…"D 5" (1 dígito)
+        cab_ter = [h for h in detectar_cabecalhos(words)
+                   if h["valor"] == "TÉRREO"]
+        if cab_ter:
+            for c in celulas:
+                if c.pav is None:
+                    t = c.num_tok
+                    if any(h["rect"].y1 <= t.y0 + 6
+                           and not (h["rect"].x1 < t.x0 - 160
+                                    or h["rect"].x0 > t.x1 + 160)
+                           for h in cab_ter):
+                        c.pav = "TÉRREO"
         return "dígitos do código"
     # 2) cabeçalhos
     cab = detectar_cabecalhos(words)
@@ -2049,6 +2451,23 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
                 break
         if melhor:
             t.bloco_letra = melhor
+    # sufixo de letra ("101 C" — Villa Bianco escreve o bloco DEPOIS do
+    # número): vale quando a letra NÃO é varanda (V), está colada à direita
+    # do número na mesma linha e a letra já é família de bloco na página
+    # (prefixo promovido) ou aparece 2+ vezes solta.
+    if letras:
+        _conta = collections.Counter(L.texto.strip().upper() for L in letras)
+        _familia = {t.bloco_letra for t in toks if t.bloco_letra}
+        for t in [t for t in toks
+                  if t.tipo == "unidade" and not t.bloco_letra]:
+            for L in letras:
+                lu = L.texto.strip().upper()
+                if lu in ("V", "VV"):
+                    continue
+                if (0 <= L.x0 - t.x1 <= 8.0 and abs(L.cy - t.cy) <= 6.0
+                        and (lu in _familia or _conta[lu] >= 2)):
+                    t.bloco_letra = lu
+                    break
 
     titulo_bloco = titulo_da_pagina(page)
     rotulos, _ = detectar_blocos(words, titulo_bloco)
@@ -2158,6 +2577,21 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
             if eh_branco and longas >= 2 and not tem_area:
                 avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — caixa de texto, não célula")
                 continue
+            # QUADRO DE DATAS ('Data de Entrega: … JUNHO 2022'): retângulo
+            # branco com vários números de unidade e várias palavras — os
+            # meses/'BLOCOS' estão na lista de rótulos-não-status e esvaziavam
+            # a regra da caixa de texto acima; aqui a assinatura é direta:
+            # 2+ números de unidade E 3+ palavras alfabéticas dentro do MESMO
+            # retângulo branco sem área = quadro, não célula.
+            n_unid_dentro = sum(1 for t2 in rc
+                                if t2.tipo == "unidade" and t2.idx != t.idx)
+            n_alfa3 = sum(1 for t2 in rc
+                          if t2.tipo == "outro"
+                          and sum(ch.isalpha() for ch in t2.texto) >= 3)
+            if eh_branco and not tem_area and n_unid_dentro >= 2 and n_alfa3 >= 3:
+                avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — "
+                              "quadro de texto com datas (não é célula)")
+                continue
             confiantes.append(cel)
         elif tem_area:
             # número com área associada: glifos visíveis ⇒ unidade real.
@@ -2198,6 +2632,13 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
                               abs(c2.num_tok.cy - t.cy) <= 5.0)
             if len(mesmos) >= 4 and (alinhados >= 2 or
                                      (perto and alinh_largo >= 2)):
+                # número invisível (texto branco/encoberto, p. ex. '203'
+                # escondido sob o papel no Venice Park) não é unidade: os
+                # glifos precisam contrastar com o fundo local
+                if not _texto_escuro_visivel(cel):
+                    avisos.append(f"pág {pno}: '{t.dados['numero']}' ignorado — "
+                                  "número invisível no render (texto encoberto/branco)")
+                    continue
                 cel.obs = (cel.obs + " célula sem preenchimento").strip()
                 confiantes.append(cel)
             else:
@@ -2219,12 +2660,21 @@ def finalizar_pagina(prep, legenda, cfg: Config, avisos):
     # células sem número (Cob / GARDEN com área) — aba complementar
     outras = []
     idx_unid = {c.num_tok.idx for c in celulas}
+    usados = set()
     for rect, fill, stroke in formas_all:
         if not _celula_elegivel(rect) or fill is None:
             continue
         dentro = [t for t in toks if t.idx not in idx_unid
                   and contem_total(rect, t.bbox, folga=0.5)]
         if not dentro or any(t.tipo == "unidade" for t in dentro):
+            continue
+        # o rect é o PRÓPRIO rect de uma célula extraída (número que atravessa
+        # a borda do rect, ≥70% dentro — caso "610 Cob" do MOMENT)? então
+        # Cob/área pertencem à UNIDADE, não a uma fração sem número
+        if any(cx2.rect and abs(cx2.rect.x0 - rect.x0) < 2.0
+               and abs(cx2.rect.y0 - rect.y0) < 2.0
+               and abs(cx2.rect.x1 - rect.x1) < 2.0
+               and abs(cx2.rect.y1 - rect.y1) < 2.0 for cx2 in celulas):
             continue
         marc = [t for t in dentro if t.tipo == "marcador"]
         areas = [t for t in dentro if t.tipo == "area"]
@@ -2242,6 +2692,47 @@ def finalizar_pagina(prep, legenda, cfg: Config, avisos):
                        "marcador": "/".join(m.dados["marcador"] for m in marc),
                        "area": areas[0].dados["v"], "status": status_outra,
                        "cor": hex_rgb_str(cor) if cor else "#Papel"})
+        usados |= {t.idx for t in dentro}
+    # frações restantes: par marcador+área encostados (≤22 pt) que nenhuma
+    # célula cobriu — célula EMOLDURADA sem preenchimento próprio (ex. garden
+    # "3" do Vitta A, delimitado só pelas linhas pretas do quadro GARDENS)
+    _marcs = [t for t in toks if t.tipo == "marcador"
+              and t.idx not in idx_unid and t.idx not in usados
+              and t.dados.get("marcador") in ("GARDEN", "COB")]
+    _areas_l = [t for t in toks if t.tipo == "area"
+                and t.idx not in idx_unid and t.idx not in usados]
+    for m in _marcs:
+        par = min((a for a in _areas_l
+                   if abs(a.cy - m.cy) <= 14 and abs(a.cx - m.cx) <= 22),
+                  key=lambda a: math.hypot(a.cx - m.cx, a.cy - m.cy),
+                  default=None)
+        if par is None:
+            continue
+        reg = fitz.Rect(min(m.x0, par.x0) - 2, min(m.y0, par.y0) - 2,
+                        max(m.x1, par.x1) + 2, max(m.y1, par.y1) + 2)
+        # o par pertence a uma célula NUMERADA já extraída? (número que
+        # cruza o reg, ou área igual à de uma célula vizinha — caixas grandes
+        # podem gerar rect pequeno, só em volta do número)
+        if any((reg & c.num_tok.bbox).get_area()
+               > 0.3 * c.num_tok.bbox.get_area() for c in celulas):
+            continue
+        if any(cel.area is not None
+               and abs(cel.area - par.dados["v"]) <= max(0.05, 0.005 * par.dados["v"])
+               and cel.rect and dist_ret(cel.rect, m.bbox) <= 40.0
+               for cel in celulas):
+            continue
+        cor = cor_no_ponto(formas_fill, (reg.x0 + reg.x1) / 2,
+                           (reg.y0 + reg.y1) / 2)
+        if legenda and all(it.origem.startswith(ORIGEM_TOM) for it in legenda):
+            status_outra = status_por_tom(cor, cfg)[0]
+        else:
+            st, _orig = casar_cor(cor, legenda, cfg)
+            status_outra = st.status if st else status_por_tom(cor, cfg)[0]
+        outras.append({"pagina": pno, "pav": None,
+                       "marcador": m.dados.get("marcador", "?"),
+                       "area": par.dados["v"], "status": status_outra,
+                       "cor": hex_rgb_str(cor) if cor else "#Papel"})
+        usados |= {m.idx, par.idx}
 
     # documento cuja legenda inteira veio da REGRA DE TONS (rótulos não são
     # texto): a regra manda DIRETO — ΔE contra os itens renomeados podia puxar
@@ -2432,6 +2923,9 @@ def extrair(pdf_path, cfg: Config):
             rotulo_original="",
             criterio_canon=_crit_tom(fam, "tom da célula", cfg, "cor fora da legenda")))
     legenda_final.sort(key=lambda it: it.ordem)
+    # --- reconciliação de blocos (família de códigos) — antes da passada 2
+    reconciliar_blocos(preps, avisos)
+
     # --- passada 2
     unidades, outras_total, metodos = [], [], set()
     for prep in preps:
@@ -2439,6 +2933,15 @@ def extrair(pdf_path, cfg: Config):
         unidades.extend(us)
         outras_total.extend(outras)
         metodos.add((prep.get("metodo_leg", "?"), prep["metodo_pav"]))
+    # transparência: código repetido no MESMO bloco/pavimento/página (o mapa
+    # desenha a mesma unidade duas vezes) — nenhuma cópia é descartada
+    repetidos = collections.Counter(
+        (u.pagina, u.bloco, u.pav, u.numero) for u in unidades)
+    for u in unidades:
+        if repetidos[(u.pagina, u.bloco, u.pav, u.numero)] > 1:
+            u.obs = (u.obs +
+                     " código repetido no mapa (2+ células com o mesmo código)"
+                     ).strip()
     return unidades, legenda_final, outras_total, metodos, avisos
 
 

@@ -45,6 +45,30 @@ A origem do status é auditável linha a linha na planilha:
 4. **Célula sem preenchimento** (papel branco) → `Disponível`; a Observação
    registra "célula sem preenchimento" quando isso acontece.
 
+### Integridade das unidades, blocos e pavimentos (v1.7)
+
+Auditoria automatizada dos 19 mapas de teste confirmou: **nenhuma unidade
+duplicada, nenhuma unidade faltando, nenhum bloco ou pavimento atribuído
+errado**. Correções incluídas nesta versão, todas regras geométricas
+gerais (sem caso de arquivo embutido):
+
+- Rótulos falsos descartados: "LAJE TÉCNICA - BLOCO D", títulos
+  "… - BLOCO A LOTE 1" e legendas de data não roubam mais células do mapa
+  vizinho (UNION);
+- Costura entre mapas lado a lado: o título que declara o pavimento
+  ("BLOCO D - 1º PAVIMENTO" × "BLOCO B - MEZANINO") decide células de
+  códigos iguais na borda entre dois mapas;
+- Prédio-pirâmide com rótulo de torre na borda (QPG): o "TORRE 03" vertical
+  só vale para as linhas ao lado dele; o resto da página fica com o
+  "BLOCO 1" centrado sob o mapa;
+- Letra de bloco como SUFIXO do código ("101 C", Villa Bianco) além do
+  prefixo ("A 801"); unidades de TÉRREO recebem pavimento "TÉRREO" lido do
+  cabeçalho da seção;
+- Frações sem número (Coberturas e Gardens — ex.: "Cob 210,37m²" do MOMENT,
+  gardens 1-5 do Vitta) vão para a aba "Outras células"; frações que
+  duplicavam unidades já numeradas (V/varanda, Cob de célula numerada) não
+  são mais repetidas.
+
 Validação: campanha com 19 mapas reais (2.762 unidades) conferida por duas
 verificações independentes — cor do pixel renderizado × status atribuído e
 completude vetorial (nenhuma célula com número pode ficar de fora) — com
@@ -78,7 +102,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.6.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.7.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -198,7 +222,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.6) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.7) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,
