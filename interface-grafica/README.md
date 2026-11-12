@@ -52,7 +52,8 @@ sudo eopkg install python3-gobject libgtk-3
 
 ## Instalação (3 passos, sem sudo)
 
-1. Extraia o arquivo `Extrator-Disponibilidade-1.0.zip` em qualquer pasta.
+1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
+   `Extrator-Disponibilidade-1.1.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -99,6 +100,34 @@ extrator-disponibilidade mapa.pdf outro-mapa.pdf
 
 ---
 
+## Atualização automática (sem intervenção)
+
+O aplicativo se mantém atualizado sozinho:
+
+- **Ao abrir e a cada 6 horas** ele consulta o repositório GitHub
+  (`felipesantiago-coder/extrator-disponibilidade`) e compara o commit
+  instalado (`versao.json`) com o mais recente da branch `main`.
+- Havendo novidade, ele **baixa e instala a nova versão automaticamente**
+  — programa, motor de extração, ícones e dependências Python — e mostra
+  uma faixa com o botão **Reiniciar agora** para ativar.
+- Se o repositório for **privado**, informe o token de leitura em
+  **Configurações → Token do GitHub** (botão na janela principal). O token
+  fica salvo somente no seu computador (`config.json`, com permissão
+  restrita `0600`) e é usado apenas para leitura — nunca para escrever.
+- Não quer atualização automática? Desmarque a opção em **Configurações**.
+  A verificação manual continua disponível no botão **Verificar agora** ou
+  pelo terminal:
+
+```
+python ~/.local/share/extrator-disponibilidade/atualizador.py --somente-verificar
+python ~/.local/share/extrator-disponibilidade/atualizador.py            # atualiza
+```
+
+Sem internet, a verificação simplesmente é ignorada (o app funciona
+normalmente) e será tentada de novo na próxima abertura.
+
+---
+
 ## Desinstalação
 
 ```
@@ -136,6 +165,9 @@ programa não usa de propósito: é o que garante 100% de precisão.
 ├── extrator_gui.py               interface gráfica (GTK 3)
 ├── processamento.py              ponte interface ↔ motor
 ├── extrator_disponibilidade.py   motor de extração (mesmo do GitHub)
+├── atualizador.py                atualização automática via GitHub
+├── versao.json                   commit instalado
+├── config.json                   preferências (token, auto) — criado pelo app
 └── icone/extrator-disponibilidade-{256,512}.png
 ~/.local/share/applications/extrator-disponibilidade.desktop   lançador
 ~/.local/share/icons/hicolor/{256x256,512x512}/apps/…          ícone

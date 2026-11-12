@@ -10,7 +10,7 @@ set -e
 
 APP_ID="extrator-disponibilidade"
 APP_NOME="Extrator de Disponibilidade"
-VERSAO="1.0"
+VERSAO="1.1"
 DIR_INST="$HOME/.local/share/$APP_ID"
 DIR_APP="$HOME/.local/share/applications"
 DIR_ICONES="$HOME/.local/share/icons/hicolor"
@@ -76,6 +76,8 @@ mkdir -p "$DIR_INST" "$DIR_INST/icone"
 cp -f "$DIR_ORIG/extrator_disponibilidade.py" "$DIR_INST/"
 cp -f "$DIR_ORIG/processamento.py"            "$DIR_INST/"
 cp -f "$DIR_ORIG/extrator_gui.py"             "$DIR_INST/"
+cp -f "$DIR_ORIG/atualizador.py"              "$DIR_INST/"
+cp -f "$DIR_ORIG/versao.json"                 "$DIR_INST/" 2>/dev/null || true
 cp -f "$DIR_ORIG/icone/"*.png                 "$DIR_INST/icone/"
 ok "Arquivos em $DIR_INST"
 
@@ -94,7 +96,7 @@ mkdir -p "$DIR_APP"
 cat > "$DIR_APP/$APP_ID.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Version=1.0
+Version=1.1
 Name=Extrator de Disponibilidade
 GenericName=Disponibilidade de unidades
 Comment=Envie mapas em PDF vetorial e gere as planilhas Excel de disponibilidade
@@ -129,6 +131,10 @@ cat <<FIM
       "Extrator" — o aplicativo aparece com o ícone próprio.
     • No terminal:  extrator-disponibilidade  (ou com PDFs direto:
       extrator-disponibilidade mapa.pdf)
+
+  Atualizações: o aplicativo se atualiza sozinho a partir do GitHub
+  (ao abrir e a cada 6 horas). Em "Configurações" no app é possível
+  ajustar isso e, se o repositório for privado, informar o token.
 
   Para desinstalar:
     bash "$DIR_ORIG/desinstalar.sh"

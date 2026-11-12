@@ -10,6 +10,11 @@ Fluxo: o usuário arrasta os PDFs (ou usa "Adicionar PDFs"), escolhe onde
 salvar (opcional) e clica em "Gerar Excel". O processamento acontece em
 segundo plano, com barra de progresso e resultado por arquivo.
 
+O aplicativo também se mantém atualizado sozinho: ao abrir e a cada 6 horas
+consulta o repositório GitHub e aplica novas versões automaticamente
+(atualizador.py) — com token opcional nas Configurações para repositório
+privado.
+
 Execução:  python extrator_gui.py [mapa.pdf …]
 Requisitos: PyGObject + GTK 3 (nativos no GNOME/Solus), PyMuPDF, openpyxl
 """
@@ -39,8 +44,11 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from processamento import processar_lote  # noqa: E402
+import atualizador  # noqa: E402
 
-VERSAO = "1.0"
+VERSAO = "1.1"
+CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
+RESP_REINICIAR = 1
 
 VERDE = "#1a7f37"
 VERMELHO = "#c01c28"
@@ -74,6 +82,8 @@ class Janela(Gtk.Window):
         self.pasta_saida = None            # None = mesma pasta de cada PDF
         self.ultima_pasta_ok = None        # pasta de saída do último lote
         self._resultados = []              # resultados do último lote
+        self._atualizando = False          # verificação de atualizações em curso
+        self._lbl_conf_status = None       # rótulo de status do diálogo Configurações
 
         _configurar_icone()
         self._montar_cabecalho()
@@ -100,10 +110,28 @@ class Janela(Gtk.Window):
         self.btn_gerar.connect("clicked", self._on_gerar)
         hb.pack_end(self.btn_gerar)
 
+        self.btn_config = Gtk.Button(label="Configurações")
+        self.btn_config.set_tooltip_text("Token do GitHub e atualização automática")
+        self.btn_config.connect("clicked", self._on_config)
+        hb.pack_end(self.btn_config)
+
     def _montar_conteudo(self):
         raiz = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         raiz.set_border_width(10)
         self.add(raiz)
+
+        # ----- aviso de nova versão (só aparece quando o app se atualiza)
+        self.infobar = Gtk.InfoBar()
+        self.infobar.set_message_type(Gtk.MessageType.INFO)
+        self.infobar.set_no_show_all(True)
+        self.lbl_infobar = Gtk.Label()
+        self.lbl_infobar.set_line_wrap(True)
+        area_info = self.infobar.get_content_area()
+        area_info.set_border_width(4)
+        area_info.add(self.lbl_infobar)
+        self.infobar.add_button("Reiniciar agora", RESP_REINICIAR)
+        self.infobar.connect("response", self._resp_infobar)
+        raiz.pack_start(self.infobar, False, False, 0)
 
         dica = Gtk.Label(label="Arraste os PDFs para a lista abaixo ou use "
                                "“Adicionar PDFs”. Cada mapa gera um Excel com "
@@ -490,6 +518,143 @@ class Janela(Gtk.Window):
         dlg.run()
         dlg.destroy()
 
+    # ------------------------------------------------- atualizações --
+    def _iniciar_checagem_auto(self):
+        cfg = atualizador.ler_config(BASE_DIR)
+        if cfg["auto"]:
+            self._verificar_atualizacoes(auto=True)
+        return GLib.SOURCE_REMOVE
+
+    def _timer_checagem(self):
+        cfg = atualizador.ler_config(BASE_DIR)
+        if cfg["auto"] and not self.processando and not self._atualizando:
+            self._verificar_atualizacoes(auto=True)
+        return True  # mantém o timer ativo
+
+    def _verificar_atualizacoes(self, auto=False):
+        if self._atualizando:
+            return
+        self._atualizando = True
+        if not auto and self._lbl_conf_status is not None:
+            self._lbl_conf_status.set_text("Verificando atualizações…")
+        threading.Thread(target=self._trabalho_atualizacao, args=(auto,),
+                         daemon=True).start()
+
+    def _trabalho_atualizacao(self, auto):
+        cfg = atualizador.ler_config(BASE_DIR)
+        try:
+            r = atualizador.verificar_e_atualizar(BASE_DIR, token=cfg["token"])
+        except Exception as e:  # noqa: BLE001
+            r = {"checado": False, "atualizado": False, "erro": str(e),
+                 "mensagem": f"Falha na verificação de atualizações: {e}"}
+        GLib.idle_add(self._fim_atualizacao, r, auto)
+
+    def _fim_atualizacao(self, r, auto):
+        self._atualizando = False
+        msg = r.get("mensagem") or ""
+        if r.get("atualizado"):
+            self._mostrar_infobar(msg)
+            self._atualizar_status(msg)
+        elif r.get("erro"):
+            # automática com erro: só avisa na barra de status, sem atrapalhar
+            self._atualizar_status("Atualização: " + msg)
+        elif not auto:
+            self._atualizar_status(msg or "O aplicativo já está atualizado.")
+        lbl = self._lbl_conf_status
+        if lbl is not None:
+            extra = ""
+            if r.get("arquivos"):
+                extra += "\nArquivos: " + ", ".join(r["arquivos"])
+            if r.get("deps"):
+                extra += "\nDependências: " + r["deps"]
+            try:
+                lbl.set_text((msg + extra).strip())
+            except Exception:  # noqa: BLE001
+                pass
+        return GLib.SOURCE_REMOVE
+
+    def _resp_infobar(self, _bar, resp):
+        self.infobar.hide()
+        if resp == RESP_REINICIAR:
+            self._reiniciar()
+
+    def _mostrar_infobar(self, msg):
+        self.lbl_infobar.set_text(msg)
+        self.infobar.show_all()
+
+    def _reiniciar(self):
+        if self.processando:
+            self._atualizar_status("Aguarde o fim do processamento para reiniciar.")
+            return
+        script = os.path.join(BASE_DIR, "extrator_gui.py")
+        os.execv(sys.executable, [sys.executable, script] + sys.argv[1:])
+
+    def _on_config(self, _botao):
+        dlg = Gtk.Dialog(title="Configurações", transient_for=self, flags=0)
+        dlg.add_buttons("Cancelar", Gtk.ResponseType.CANCEL,
+                        "Salvar", Gtk.ResponseType.OK)
+        dlg.set_default_size(640, -1)
+        area = dlg.get_content_area()
+        area.set_border_width(12)
+        area.set_spacing(10)
+
+        cfg = atualizador.ler_config(BASE_DIR)
+
+        grade = Gtk.Grid(column_spacing=8, row_spacing=8)
+        rot = Gtk.Label(label="Token do GitHub (opcional):")
+        rot.set_halign(Gtk.Align.START)
+        entrada = Gtk.Entry()
+        entrada.set_visibility(False)
+        entrada.set_text(cfg["token"])
+        entrada.set_hexpand(True)
+        entrada.set_placeholder_text("necessário só se o repositório for privado")
+        olho = Gtk.ToggleButton(label="Mostrar")
+        olho.connect("toggled", lambda w: entrada.set_visibility(w.get_active()))
+        grade.attach(rot, 0, 0, 1, 1)
+        grade.attach(entrada, 1, 0, 1, 1)
+        grade.attach(olho, 2, 0, 1, 1)
+        area.add(grade)
+
+        chk = Gtk.CheckButton(label="Verificar e instalar atualizações "
+                                    "automaticamente (ao abrir e a cada 6 horas)")
+        chk.set_active(cfg["auto"])
+        area.add(chk)
+
+        botao = Gtk.Button(label="Verificar agora")
+        botao.set_halign(Gtk.Align.START)
+        botao.connect("clicked", lambda _w: self._verificar_atualizacoes(auto=False))
+        area.add(botao)
+
+        sha_local = atualizador.ler_versao(BASE_DIR)
+        info = Gtk.Label()
+        info.set_xalign(0)
+        info.set_line_wrap(True)
+        info.get_style_context().add_class("dim-label")
+        info.set_text(
+            f"Versão {VERSAO} — commit instalado: "
+            f"{sha_local[:7] if sha_local else 'desconhecido'}\n"
+            "O aplicativo compara a versão instalada com o repositório GitHub "
+            "e aplica novas versões sozinho. O token fica salvo somente neste "
+            "computador (config.json, com acesso restrito) e é usado apenas "
+            "para leitura do repositório.")
+        area.add(info)
+
+        self._lbl_conf_status = Gtk.Label()
+        self._lbl_conf_status.set_xalign(0)
+        self._lbl_conf_status.set_line_wrap(True)
+        area.add(self._lbl_conf_status)
+
+        dlg.show_all()
+        resp = dlg.run()
+        if resp == Gtk.ResponseType.OK:
+            atualizador.gravar_config(BASE_DIR, token=entrada.get_text(),
+                                      auto=chk.get_active())
+            self._atualizar_status("Configurações salvas — atualização automática "
+                                   + ("ativada." if chk.get_active()
+                                      else "desativada."))
+        self._lbl_conf_status = None
+        dlg.destroy()
+
     # ------------------------------------------------------------ fechar --
     def _ao_fechar(self, _w, _evento):
         if not self.processando:
@@ -511,6 +676,9 @@ def main():
     j.connect("delete-event", j._ao_fechar)
     j.connect("destroy", Gtk.main_quit)
     j.show_all()
+    # atualizações: verifica logo após abrir e depois a cada 6 horas
+    GLib.timeout_add(700, j._iniciar_checagem_auto)
+    GLib.timeout_add_seconds(CHECAGEM_CADA_SEG, j._timer_checagem)
     # PDFs passados na linha de comando (ex.: "Abrir com…" no gerenciador)
     args = [a for a in sys.argv[1:] if a.lower().endswith(".pdf")]
     if args:
