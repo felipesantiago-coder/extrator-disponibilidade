@@ -80,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.3"
+VERSAO = "1.4"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
@@ -175,6 +175,40 @@ class Janela(Gtk.Window):
         dica.get_style_context().add_class("dim-label")
         raiz.pack_start(dica, False, False, 0)
 
+        # ----- painel de boas-vindas (só aparece com a lista vazia): botão
+        # grande DENTRO da janela, impossível de não ver.
+        self.painel_vazio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                    spacing=16)
+        self.painel_vazio.set_halign(Gtk.Align.CENTER)
+        self.painel_vazio.set_valign(Gtk.Align.CENTER)
+        self.painel_vazio.set_hexpand(True)
+        self.painel_vazio.set_vexpand(True)
+        self.painel_vazio.set_no_show_all(True)
+
+        titulo_vazio = Gtk.Label()
+        titulo_vazio.set_markup(
+            "<big><b>Comece enviando os mapas em PDF</b></big>")
+        self.painel_vazio.pack_start(titulo_vazio, False, False, 0)
+
+        rotulo_enviar = Gtk.Label()
+        rotulo_enviar.set_markup(
+            '<span size="130%" weight="bold">Enviar PDFs</span>')
+        rotulo_enviar.set_margin_top(12)
+        rotulo_enviar.set_margin_bottom(12)
+        self.btn_enviar = Gtk.Button()
+        self.btn_enviar.add(rotulo_enviar)
+        self.btn_enviar.get_style_context().add_class("suggested-action")
+        self.btn_enviar.set_tooltip_text(
+            "Escolher um ou mais mapas em PDF para gerar as planilhas")
+        self.btn_enviar.connect("clicked", self._on_adicionar)
+        self.painel_vazio.pack_start(self.btn_enviar, False, False, 0)
+
+        sub_vazio = Gtk.Label(
+            label="…ou arraste os PDFs para dentro desta janela.")
+        sub_vazio.get_style_context().add_class("dim-label")
+        self.painel_vazio.pack_start(sub_vazio, False, False, 0)
+        raiz.pack_start(self.painel_vazio, True, True, 0)
+
         # ----- lista de arquivos
         self.store = Gtk.ListStore(str, str, str, int, str, str)
         tv = Gtk.TreeView(model=self.store)
@@ -214,10 +248,13 @@ class Janela(Gtk.Window):
         sw.add(tv)
         raiz.pack_start(sw, True, True, 0)
 
-        # arrastar e soltar PDFs
+        # arrastar e soltar PDFs — aceito na lista, no painel de boas-vindas
+        # e em qualquer área da janela
         alvo = Gtk.TargetEntry.new("text/uri-list", 0, 0)
-        tv.drag_dest_set(Gtk.DestDefaults.ALL, [alvo], Gdk.DragAction.COPY)
-        tv.connect("drag-data-received", self._on_arrastar)
+        for destino in (tv, self.painel_vazio, self):
+            destino.drag_dest_set(Gtk.DestDefaults.ALL, [alvo],
+                                  Gdk.DragAction.COPY)
+            destino.connect("drag-data-received", self._on_arrastar)
 
         # ----- linha "salvar em" + CSV
         linha_saida = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -249,6 +286,10 @@ class Janela(Gtk.Window):
 
         # ----- botões inferiores
         baixo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_add_baixo = Gtk.Button(label="Adicionar PDFs")
+        self.btn_add_baixo.set_tooltip_text("Escolher um ou mais mapas em PDF")
+        self.btn_add_baixo.connect("clicked", self._on_adicionar)
+        baixo.pack_start(self.btn_add_baixo, False, False, 0)
         self.btn_remover = Gtk.Button(label="Remover selecionado")
         self.btn_remover.connect("clicked", self._on_remover)
         baixo.pack_start(self.btn_remover, False, False, 0)
@@ -267,6 +308,13 @@ class Janela(Gtk.Window):
         tem = len(self.store) > 0
         self.btn_gerar.set_sensitive(tem and not self.processando)
         self.btn_add.set_sensitive(not self.processando)
+        self.btn_add_baixo.set_sensitive(not self.processando)
+        # show_all()/hide() (e não set_visible) para o painel: com
+        # no_show_all, o show_all() da janela não revela os filhos dele
+        if tem:
+            self.painel_vazio.hide()
+        else:
+            self.painel_vazio.show_all()
         self.btn_pasta.set_sensitive(not self.processando)
         self.chk_csv.set_sensitive(not self.processando)
         self.btn_remover.set_sensitive(tem and not self.processando)
