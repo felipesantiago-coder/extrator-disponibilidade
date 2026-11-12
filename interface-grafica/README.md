@@ -45,6 +45,39 @@ A origem do status é auditável linha a linha na planilha:
 4. **Célula sem preenchimento** (papel branco) → `Disponível`; a Observação
    registra "célula sem preenchimento" quando isso acontece.
 
+### Metragem íntegra — posse forte e leitura de faixa (v1.9)
+
+Segunda auditoria completa da metragem nos 19 mapas (diferença célula a
+célula contra o render do PDF) encontrou e corrigiu **33 valores** que
+ainda escapavam à v1.8, todos regras geométricas gerais:
+
+- **Fase A — posse forte de área empilhada**: em células "grade no papel"
+  (sem retângulo próprio) a captura por raio era "o primeiro que pega" —
+  o número de cima arrancava a área impressa logo abaixo do número de
+  baixo, cascata linha a linha (VENICE TORRE: 1020 herdava a área do
+  1028, o 1028 a do 1027…). Agora todo número reclama ANTES a sua área
+  "hug" (2-12 pt empilhada, mesma coluna); colisão resolve pela
+  convenção do mapa (a área pertence ao número ACIMA dela);
+- **Leitura de faixa compartilhada**: no padrão "NUM (área) NUM (área)"
+  a área fica 2-3 pt mais perto do número SEGUINTE, e ia para ele
+  (Villa Bianco C101 ficava sem área e o C102 com duas). Áreas em faixa
+  com 2+ números agora pertencem ao número à sua ESQUERDA;
+- **Dígito fantasma**: quando o "2" de "2 QTOS" encosta na área, a
+  extração funde as palavras ("54,26m²2") e o token deixava de ser área
+  (Bloco B Vitta 1211). O lixo é removido com âncora de área obrigatória
+  (m/²/)), sem truncar decimais.
+
+Resultado: **Vitta B 1211 = 54,26; Villa Bianco C101 = 147,20; VENICE
+PARK 31 células** (colunas TORRE C1/C3/D2 — 1020-1028, 906-909, 802-808,
+822-827, 502/503, 401/402, 427/428, 208/209, 102/103) com o valor
+correto do PDF, **0 status alterado**, 0 unidade a mais ou a menos e os
+outros 17 mapas byte a byte iguais. As células que continuam sem área
+(12 no VENICE, 30 na VIVACITÉ, mapas sem metragem impressa como LET
+PARQUE e Solar Brasilis) foram conferidas uma a uma: **não existe o
+texto da área no PDF** — nada é inventado.
+
+---
+
 ### Integridade das áreas (metragem) — v1.8
 
 Auditoria automatizada da **metragem** nos 19 mapas encontrou e corrigiu
@@ -140,7 +173,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.8.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.9.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -260,7 +293,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.8) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.9) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,

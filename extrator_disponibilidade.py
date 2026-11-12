@@ -105,6 +105,12 @@ OFFSETS_AMOSTRA = [(0, 0), (2, 0), (-2, 0), (0, 2), (0, -2), (0, 4), (0, -4)]
 RE_UNID = re.compile(r"^(?P<dig>\d{2,4})(?:[.\-](?P<apt>\d{2}))?(?P<suf>[A-Za-z]{0,3})?$")
 RE_AREA_DEC = re.compile(r"^[(]?(?P<i>\d{1,3})[.,](?P<d>\d{1,2})\s*(?:m)?\s*(?:²|\^2|2)?[)]?(?P<suf>[A-Za-z]{0,2})?$")
 RE_AREA_INT = re.compile(r"^[(]?(?P<i>\d{1,3})\s*m(?:²|\^2|2)?[)]?(?P<suf>[A-Za-z]{0,2})?$")
+# Dígito fantasma colado à área: na extração de palavras o '2' de '2 QTOS'
+# funde com a área quando elas se tocam (Vitta B 1211: '54,26m²2'). Exige
+# âncora de área (m ou ²/^2/2 ou ')') antes do dígito, então '54,262'
+# (3 decimais) NÃO é truncado.
+RE_AREA_LIXO_DIGITO = re.compile(
+    r"^(?P<base>[(]?\d{1,3}[.,]\d{1,2}\s*(?:m(?:²|\^2|2)?|(?:²|\^2|2))[)]?)[0-9](?P<suf>[A-Za-z]{0,2})$")
 RE_M2 = re.compile(r"^[(]?m(?:²|\^2|2)?[)]?[.,]?$")
 RE_COB_PAL = re.compile(r"^(COB|COBERT|COBERTURA|COB\.?)\.?$", re.I)
 RE_COB_PREFIXO = re.compile(r"^(?P<pre>COB|COBERT|COBERTURA|PH|PENTHOUSE)[.\-_]*(?P<dig>\d{1,4})$", re.I)
@@ -379,6 +385,9 @@ def classificar(words, cfg: Config):
         if RE_M2.match(txt):
             t.tipo = "m2"; continue
         # áreas
+        mlixo = RE_AREA_LIXO_DIGITO.match(txt)
+        if mlixo:
+            txt = mlixo.group("base") + (mlixo.group("suf") or "")
         m = RE_AREA_DEC.match(txt)
         if m and ("," in txt or "(" in txt or m2_mesma_linha(t)):
             t.tipo = "area"
@@ -558,6 +567,19 @@ def achar_celulas(toks, formas_fill, largura_max=None):
     return cel_por_num
 
 
+def _dono_irmao(o, irmaos):
+    """Número irmão dono de um token dentro de faixa retangular compartilhada.
+    Áreas seguem a ordem de leitura 'NUM (área) NUM (área)': a área pertence
+    ao número à sua ESQUERDA (Villa Bianco C101: '(147,20' está 2,5 pt mais
+    perto do 102 seguinte, mas é a área DO C101). Demais tokens (marcador V,
+    COB…) continuam por proximidade euclidiana."""
+    if o.tipo == "area":
+        esq = [n for n in irmaos if n.cx <= o.cx + 2.0]
+        if esq:
+            return min(esq, key=lambda n: o.cx - n.cx)
+    return min(irmaos, key=lambda n: math.hypot(o.cx - n.cx, o.cy - n.cy))
+
+
 def montar_celulas(toks, formas_fill, cel_por_num):
     """Agrupa tokens ao redor de cada número → células com dados completos."""
     usados = set()
@@ -574,6 +596,84 @@ def montar_celulas(toks, formas_fill, cel_por_num):
     irmaos_de = {t.idx: irmaos
                  for irmaos in por_rect.values() if len(irmaos) >= 2
                  for t in irmaos}
+    # FASE A (global, antes de qualquer captura por raio): áreas "hug"
+    # (2..12 pt empilhadas, |dx|<=16) de células SEM retângulo têm posse
+    # FORTE — na convenção destes mapas a área fica logo ABAIXO do número
+    # dela, e o raio do número de cima (1º que processa) arrancava a área do
+    # vizinho de baixo: cascata linha a linha (VENICE TORRE: 1020 levava a
+    # área do 1028, o 1028 a do 1027, o 1027 a do 1026…). Todos os números
+    # de fallback reclamam seus hugs ANTES do raio existir. Colisão (token
+    # hug de 2 números): fica com o mais colado (menor dyb; empate → menor
+    # |dx|) — independente da ordem. Tokens contidos em retângulo real são
+    # preservados para a lógica de contenção das células com rect.
+    rects_reais = [r for r in cel_por_num.values() if r is not None]
+    hug_de = {}
+    for t in nums:
+        if cel_por_num.get(t.idx) is not None:
+            continue  # célula com retângulo: quem decide é a contenção
+        reiv = []
+        for o in toks:
+            if o.idx == t.idx or o.idx in usados or o.tipo != "area":
+                continue
+            if any(contem_total(r, o.bbox, folga=1.5) for r in rects_reais):
+                continue  # dentro de célula real — contenção manda
+            # número de CÉLULA REAL que EFETIVAMENTE reivindicará o token
+            # (contenção, ou colado à borda do rect com intersecção >=50%)
+            # tem prioridade — ele o recebe no laço principal (MOMENT 406/407:
+            # '06' tem célula estreita própria e o vizinho '07', sem célula,
+            # roubava as duas áreas na fase A). Rect que só fica PERTO não
+            # reivindica: a fase A segue (VENICE p3 825/824 têm rect, mas
+            # '32,60'/'32,33' estão 6 pt ACIMA dos rects — pertencem a
+            # 826/823, que ficam acima deles)
+            rival_rect = False
+            for t2 in nums:
+                if t2.idx == t.idx or t2.cy >= o.cy:
+                    continue  # só número ACIMA do token pode ser dono pela convenção
+                r2 = cel_por_num.get(t2.idx)
+                if r2 is None:
+                    continue
+                wr = o.bbox
+                if contem_total(r2, wr, folga=1.5) or (
+                        dist_ret(r2, wr) <= 3.0
+                        and min(r2.x1, wr.x1) - max(r2.x0, wr.x0)
+                        >= 0.5 * max(wr.x1 - wr.x0, 0.01)):
+                    rival_rect = True
+                    break
+            if rival_rect:
+                continue
+            dyb = abs(o.cy - t.cy)
+            dxb = abs(o.cx - t.cx)
+            if not (2.0 <= dyb <= 12.0 and dxb <= 16.0):
+                continue
+            if t.cy < o.cy:
+                # estou ACIMA do token — sou o dono natural (área impressa
+                # abaixo do número). Rival fallback também acima e mais
+                # colado (dyb, depois |dx|) leva a posse.
+                rivais = [t2 for t2 in nums if t2.idx != t.idx
+                          and cel_por_num.get(t2.idx) is None
+                          and t2.cy < o.cy
+                          and 2.0 <= (o.cy - t2.cy) <= 12.0
+                          and abs(o.cx - t2.cx) <= 16.0]
+                if rivais:
+                    melhor = min((o.cy - r.cy, abs(o.cx - r.cx))
+                                 for r in rivais)
+                    if (dyb, dxb) > melhor:
+                        continue
+            else:
+                # estou ABAIXO (ou na linha) do token: só reclamo se NENHUM
+                # número whatsoever fica acima dele (hug 2..12 ou stacked
+                # 2..30, |dx|<=16) — o dono pela convenção é o de cima; sem
+                # candidato acima o token é órfão de coluna e a posse forte
+                # aqui evita o raio do vizinho de cima
+                guardas = [t2 for t2 in nums if t2.idx != t.idx
+                           and t2.cy < o.cy
+                           and 2.0 <= abs(o.cy - t2.cy) <= 30.0
+                           and abs(o.cx - t2.cx) <= 16.0]
+                if guardas:
+                    continue
+            reiv.append(o); usados.add(o.idx)
+        if reiv:
+            hug_de[t.idx] = reiv
     for t in nums:
         rect = cel_por_num.get(t.idx)
         # raio de associação adaptativo; célula SEM retângulo usa o raio fixo
@@ -590,8 +690,7 @@ def montar_celulas(toks, formas_fill, cel_por_num):
                 wr = o.bbox
                 if contem_total(rect, wr, folga=1.5):
                     if irmaos:
-                        dono = min(irmaos, key=lambda n: math.hypot(
-                            o.cx - n.cx, o.cy - n.cy))
+                        dono = _dono_irmao(o, irmaos)
                         if dono is not t:
                             continue  # pertence ao número vizinho
                     grupo.append(o); usados.add(o.idx); continue
@@ -600,19 +699,20 @@ def montar_celulas(toks, formas_fill, cel_por_num):
                     interx = min(rect.x1, wr.x1) - max(rect.x0, wr.x0)
                     if interx >= 0.5 * (wr.x1 - wr.x0):
                         if irmaos:
-                            dono = min(irmaos, key=lambda n: math.hypot(
-                                o.cx - n.cx, o.cy - n.cy))
+                            dono = _dono_irmao(o, irmaos)
                             if dono is not t:
                                 continue
                         grupo.append(o); usados.add(o.idx); continue
                 if dist_ret(rect, wr) <= 2.0 and abs(o.cy - t.cy) <= 10:
                     if irmaos:
-                        dono = min(irmaos, key=lambda n: math.hypot(
-                            o.cx - n.cx, o.cy - n.cy))
+                        dono = _dono_irmao(o, irmaos)
                         if dono is not t:
                             continue
                     grupo.append(o); usados.add(o.idx)
         else:
+            # 1ª fase (pré-computada): áreas "hug" de posse forte (FASE A global)
+            grupo.extend(hug_de.get(t.idx, []))
+            # 2ª fase — raio (comportamento anterior) para o restante
             for o in toks:
                 if o.idx == t.idx or o.tipo == "unidade" or o.idx in usados:
                     continue
