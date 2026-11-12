@@ -48,12 +48,21 @@ except ImportError as e:
     sys.exit(1)
 
 try:
+    # Fixar as versões ANTES do import: em sistemas com GTK 3 e GTK 4
+    # instalados ao mesmo tempo (Solus e GNOME atuais, por exemplo), o Gdk
+    # importado sem versão fixada carrega o 4.0 e o Gtk 3.0 não consegue
+    # carregar a própria dependência Gdk-3.0 — o PyGObject devolve
+    # "Requiring namespace 'Gdk' version '3.0', but '4.0' is already
+    # loaded". Fixando Gdk 3.0 (e Pango 1.0) o conflito desaparece.
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Pango", "1.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
 except (ValueError, ImportError) as e:
     _registrar_erro(f"GTK 3 não disponível para PyGObject: {e}\n"
                     "No Solus: sudo eopkg install libgtk-3")
-    print("GTK 3 não disponível para PyGObject. No Solus: sudo eopkg install libgtk-3")
+    print(f"GTK 3 não disponível para PyGObject: {e}")
+    print("No Solus: sudo eopkg install libgtk-3 python3-gobject")
     sys.exit(1)
 
 if BASE_DIR not in sys.path:
@@ -71,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.2"
+VERSAO = "1.3"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 

@@ -53,7 +53,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.2.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.3.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -159,7 +159,21 @@ instalador detecta venv quebrada e recria o ambiente.
 **"PyGObject (gi) não está disponível"** — instale com
 `sudo eopkg install python3-gobject` (Solus) e rode `./instalar.sh` de novo.
 
-**"GTK 3 não encontrado"** — `sudo eopkg install libgtk-3`.
+**"GTK 3 não disponível para PyGObject"** — na versão 1.2 e anteriores,
+em sistemas com GTK 3 **e** GTK 4 instalados ao mesmo tempo (Solus e GNOME
+tuais), o aplicativo carregava o Gdk 4.0 por engano e o GTK 3 deixava de
+inicializar — o `libgtk-3` podia até já estar instalado (o `eopkg`
+respondia "nada para instalar"). Corrigido na 1.3: as versões do Gdk e do
+Pango passaram a ser fixadas antes do import. Para sair da 1.2 sem
+janela, rode na pasta do aplicativo:
+
+```
+python3 atualizador.py
+```
+
+O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
+versão nova direto do GitHub. Alternativa: extrair o zip 1.3 por cima da
+pasta (ou substituir só o `extrator_gui.py` pelo do repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,
 no Solus: `sudo eopkg install python3-pymupdf python3-openpyxl` e rode o
