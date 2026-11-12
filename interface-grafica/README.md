@@ -53,7 +53,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.1.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.2.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -140,6 +140,22 @@ Remove o programa, o ícone, o lançador e o comando de terminal.
 
 ## Problemas comuns
 
+**A janela não abre (o mouse fica "carregando" e nada acontece)** — o
+lançador agora registra tudo e se repara sozinho. Rode no terminal:
+
+```
+~/.local/share/extrator-disponibilidade/executar.sh
+```
+
+Ele escolhe automaticamente o Python que funciona (venv do app, Python do
+sistema com as bibliotecas da venv, ou recria a venv — útil quando o Solus
+atualiza o Python) e registra cada passo em `registro.log`. Se mesmo assim
+a janela não abrir, o motivo técnico estará em `erro.log` (mesma pasta) —
+monte os dois arquivos ao pedir ajuda.
+
+Reinstalar por cima (`./instalar.sh` do zip novo) também repara: o
+instalador detecta venv quebrada e recria o ambiente.
+
 **"PyGObject (gi) não está disponível"** — instale com
 `sudo eopkg install python3-gobject` (Solus) e rode `./instalar.sh` de novo.
 
@@ -162,12 +178,14 @@ programa não usa de propósito: é o que garante 100% de precisão.
 
 ```
 ~/.local/share/extrator-disponibilidade/
+├── executar.sh                   lançador: diagnóstico + autorreparo do ambiente
 ├── extrator_gui.py               interface gráfica (GTK 3)
 ├── processamento.py              ponte interface ↔ motor
 ├── extrator_disponibilidade.py   motor de extração (mesmo do GitHub)
 ├── atualizador.py                atualização automática via GitHub
 ├── versao.json                   commit instalado
 ├── config.json                   preferências (token, auto) — criado pelo app
+├── registro.log / erro.log       diagnóstico — criados pelo lançador/app
 └── icone/extrator-disponibilidade-{256,512}.png
 ~/.local/share/applications/extrator-disponibilidade.desktop   lançador
 ~/.local/share/icons/hicolor/{256x256,512x512}/apps/…          ícone

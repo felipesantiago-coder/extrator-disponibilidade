@@ -10,7 +10,7 @@ set -e
 
 APP_ID="extrator-disponibilidade"
 APP_NOME="Extrator de Disponibilidade"
-VERSAO="1.1"
+VERSAO="1.2"
 DIR_INST="$HOME/.local/share/$APP_ID"
 DIR_APP="$HOME/.local/share/applications"
 DIR_ICONES="$HOME/.local/share/icons/hicolor"
@@ -48,6 +48,11 @@ ok "GTK 3 disponível"
 
 # 3) Dependências do motor: PyMuPDF + openpyxl -------------------------------
 msg "Preparando o ambiente Python (PyMuPDF + openpyxl)…"
+# venv quebrada (ex.: o Solus atualizou o Python do sistema) é recriada do zero
+if [ -d "$DIR_INST/venv" ] && ! "$DIR_INST/venv/bin/python" -c "import sys" 2>/dev/null; then
+  echo "    (venv antiga quebrada encontrada — será recriada)"
+  rm -rf "$DIR_INST/venv"
+fi
 PYTHON_USADO=""
 if python3 -m venv --system-site-packages "$DIR_INST/venv" 2>/dev/null; then
   if "$DIR_INST/venv/bin/pip" install --quiet --disable-pip-version-check PyMuPDF openpyxl; then
@@ -69,6 +74,12 @@ fi
 "$PYTHON_USADO" -c "import fitz, openpyxl" 2>/dev/null || {
   erro "Falha ao importar PyMuPDF/openpyxl no Python escolhido."; exit 1; }
 ok "Motor de extração pronto"
+if "$PYTHON_USADO" -c "import gi" 2>/dev/null; then
+  ok "Interface (PyGObject) visível no ambiente do aplicativo"
+else
+  echo "    (a venv não enxerga a interface — o lançador executar.sh usará"
+  echo "     automaticamente o Python do sistema para abrir a janela)"
+fi
 
 # 4) Arquivos do aplicativo ---------------------------------------------------
 msg "Copiando arquivos…"
@@ -77,7 +88,10 @@ cp -f "$DIR_ORIG/extrator_disponibilidade.py" "$DIR_INST/"
 cp -f "$DIR_ORIG/processamento.py"            "$DIR_INST/"
 cp -f "$DIR_ORIG/extrator_gui.py"             "$DIR_INST/"
 cp -f "$DIR_ORIG/atualizador.py"              "$DIR_INST/"
+cp -f "$DIR_ORIG/executar.sh"                 "$DIR_INST/"
+chmod +x "$DIR_INST/executar.sh"
 cp -f "$DIR_ORIG/versao.json"                 "$DIR_INST/" 2>/dev/null || true
+cp -f "$DIR_ORIG/requirements.txt"            "$DIR_INST/" 2>/dev/null || true
 cp -f "$DIR_ORIG/icone/"*.png                 "$DIR_INST/icone/"
 ok "Arquivos em $DIR_INST"
 
@@ -96,11 +110,11 @@ mkdir -p "$DIR_APP"
 cat > "$DIR_APP/$APP_ID.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Version=1.1
+Version=1.2
 Name=Extrator de Disponibilidade
 GenericName=Disponibilidade de unidades
 Comment=Envie mapas em PDF vetorial e gere as planilhas Excel de disponibilidade
-Exec=$PYTHON_USADO $DIR_INST/extrator_gui.py
+Exec=$DIR_INST/executar.sh
 Path=$DIR_INST
 Icon=$APP_ID
 Terminal=false
@@ -116,8 +130,8 @@ ok "Lançador criado: $DIR_APP/$APP_ID.desktop"
 
 # 7) Comando de terminal ---------------------------------------------------------
 mkdir -p "$DIR_BIN"
-printf '#!/usr/bin/env bash\nexec "%s" "%s/extrator_gui.py" "$@"\n' \
-  "$PYTHON_USADO" "$DIR_INST" > "$DIR_BIN/$APP_ID"
+printf '#!/usr/bin/env bash\nexec "%s/executar.sh" "$@"\n' \
+  "$DIR_INST" > "$DIR_BIN/$APP_ID"
 chmod +x "$DIR_BIN/$APP_ID"
 ok "Comando de terminal instalado: $DIR_BIN/$APP_ID"
 
@@ -135,6 +149,11 @@ cat <<FIM
   Atualizações: o aplicativo se atualiza sozinho a partir do GitHub
   (ao abrir e a cada 6 horas). Em "Configurações" no app é possível
   ajustar isso e, se o repositório for privado, informar o token.
+
+  Se a janela não abrir: rode no terminal
+    ~/.local/share/extrator-disponibilidade/executar.sh
+  e consulte registro.log e erro.log na mesma pasta — o lançador
+  registra o diagnóstico e repara o ambiente sozinho.
 
   Para desinstalar:
     bash "$DIR_ORIG/desinstalar.sh"

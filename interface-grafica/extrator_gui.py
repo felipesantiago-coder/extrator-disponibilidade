@@ -25,28 +25,53 @@ import os
 import subprocess
 import sys
 import threading
+from datetime import datetime
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _registrar_erro(texto):
+    """Guarda qualquer falha de inicialização em erro.log (não some sem rastro)."""
+    try:
+        with open(os.path.join(BASE_DIR, "erro.log"), "a", encoding="utf-8") as f:
+            f.write(f"\n[{datetime.now().isoformat(timespec='seconds')}] {texto}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
 
 try:
     import gi
-except ImportError:
+except ImportError as e:
+    _registrar_erro(f"PyGObject (gi) não importável: {e}\n"
+                    "No Solus: sudo eopkg install python3-gobject")
     print("PyGObject não encontrado. No Solus: sudo eopkg install python3-gobject")
     sys.exit(1)
 
 try:
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
-except (ValueError, ImportError):
+except (ValueError, ImportError) as e:
+    _registrar_erro(f"GTK 3 não disponível para PyGObject: {e}\n"
+                    "No Solus: sudo eopkg install libgtk-3")
     print("GTK 3 não disponível para PyGObject. No Solus: sudo eopkg install libgtk-3")
     sys.exit(1)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from processamento import processar_lote  # noqa: E402
-import atualizador  # noqa: E402
+try:
+    from processamento import processar_lote  # noqa: E402
+    import atualizador  # noqa: E402
+except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por exemplo
+    import traceback
+    _registrar_erro("falha ao importar os módulos do aplicativo:\n"
+                    + traceback.format_exc())
+    print(f"Falha ao carregar os módulos do aplicativo: {e}", file=sys.stderr)
+    print("Execute o lançador executar.sh (ele repara o ambiente) ou consulte "
+          "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
+    sys.exit(1)
 
-VERSAO = "1.1"
+VERSAO = "1.2"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
@@ -687,4 +712,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+        _registrar_erro("falha na inicialização da janela:\n"
+                        + traceback.format_exc())
+        traceback.print_exc()
+        sys.exit(1)
