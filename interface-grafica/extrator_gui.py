@@ -331,7 +331,7 @@ class Janela(Gtk.Window):
         caminhos = [r[COL_CAM] for r in self.store]
         self.processando = True
         self.pbar.set_fraction(0.0)
-        for i, r in enumerate(self.store):
+        for r in self.store:
             r[COL_STATUS] = "Aguardando"
             r[COL_N] = 0
             r[COL_SAIDA] = ""
