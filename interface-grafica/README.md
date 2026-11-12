@@ -53,7 +53,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.4.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.5.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -77,9 +77,7 @@ Nada é instalado com root: tudo fica em `~/.local/share/extrator-disponibilidad
 ## Como usar
 
 1. Abra o **Extrator de Disponibilidade** no menu de aplicativos.
-2. Na tela inicial, clique no botão grande **Enviar PDFs** — ou arraste os
-   PDFs para dentro da janela, ou use *Adicionar PDFs* (na barra de título
-   ou no rodapé).
+2. **Arraste os PDFs** para a lista ou clique em *Adicionar PDFs*.
    - Arquivos repetidos são ignorados; a lista pode ser limpa ou ter itens
      removidos antes de gerar.
 3. (Opcional) Em **Salvar em → Alterar…**, escolha a pasta de destino.
@@ -175,7 +173,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.4) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.5) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,

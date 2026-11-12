@@ -90,6 +90,11 @@ CHIP_W = (3.0, 170.0)         # ficha de legenda
 CHIP_H = (2.5, 32.0)
 CHIP_AREA_MAX = 5200.0
 DIST_FICHA_ROTULO = 22.0      # distância máx ficha↔rótulo
+# rótulo de bloco ABAIXO das células (legenda/cartela sob o mapa): dono só da
+# corrida de linhas imediatamente acima; um vão maior que isto, com mapa mais
+# largo acima, inicia outra seção (p. ex. a torre acima da cartela
+# "CASAS · BLOCO A" de uma folha de disponibilidade)
+VAO_SECAO = 45.0
 DIST_CLUSTER = 38.0           # união de fichas da mesma legenda
 RAIO_FIXO = 26.0
 RAIO_FATOR = 0.60
@@ -830,21 +835,97 @@ def titulo_da_pagina(page):
 
 
 def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
+    # Vários rótulos distintos na página (dois mapas lado a lado, torres
+    # empilhadas): a célula pertence ao rótulo MAIS PRÓXIMO, sem teto de
+    # distância — em páginas assim o teto curto deixava as faixas inferiores
+    # sem rótulo e elas caíam no título da página (que, com dois mapas,
+    # traz a letra de UM deles — atribuindo o bloco errado a metade do mapa).
+    # Com um único rótulo mantém o teto: evita que nota de rodapé distante
+    # com "BLOCO X" roube células de um mapa sem título próprio.
+    distintos = {r["texto"].upper() for r in rotulos}
+    teto = None if len(distintos) >= 2 else 260.0
+
+    # 1ª passada: rótulo mais próximo de cada célula
+    vencedor = {}
+    for cel in celulas:
+        melhor, d_melhor = None, None
+        for r in rotulos:
+            d = dist_ret(r["rect"], cel.num_tok.bbox)
+            if teto is not None and d > teto:
+                continue
+            if d_melhor is None or d < d_melhor:
+                melhor, d_melhor = r, d
+        vencedor[id(cel)] = melhor
+
+    # 2ª passada: rótulo ABAIXO das células que ele venceu (legenda/cartela
+    # sob o mapa, ex. "CASAS · BLOCO A" no rodapé) só é dono da CORRIDA de
+    # linhas de células imediatamente acima dele. O corte acontece no primeiro
+    # vão vertical alto cujo bloco de linhas acima seja um mapa MAIS LARGO
+    # (contém e ultrapassa o x-span da seção de baixo) — é a torre desenhada
+    # acima da cartela das casas. Vão igualmente alto entre linhas do MESMO
+    # mapa (x-span igual ou menor acima) NÃO corta — mapas verticais legítimos
+    # (Venice Park, QPG) têm seções afastadas com a mesma largura.
+    soltos = {}   # id(célula) -> rótulo que abre mão dela
+    for r in rotulos:
+        vencidas = [c for c in celulas if vencedor.get(id(c)) is r
+                    and r["rect"].y0 > c.num_tok.cy]
+        if len(vencidas) < 2:
+            continue
+        linhas = {}
+        for c in vencidas:
+            linhas.setdefault(round(c.num_tok.cy), []).append(c)
+        ordem = sorted(linhas, reverse=True)   # da mais próxima da legenda p/ cima
+        rx0 = rx1 = None                        # x-span acumulado da corrida
+        cortou = None
+        for i, cy in enumerate(ordem):
+            cs = linhas[cy]
+            lx0 = min(c.num_tok.x0 for c in cs)
+            lx1 = max(c.num_tok.x1 for c in cs)
+            if i > 0 and ordem[i - 1] - cy > VAO_SECAO and rx0 is not None \
+                    and lx0 <= rx0 + 5.0 and lx1 >= rx1 - 5.0 \
+                    and (lx1 - lx0) - (rx1 - rx0) > 40.0:
+                cortou = cy        # acima daqui é outro mapa (mais largo)
+                break
+            rx0 = lx0 if rx0 is None else min(rx0, lx0)
+            rx1 = lx1 if rx1 is None else max(rx1, lx1)
+        if cortou is not None:
+            for cy in ordem:
+                if cy <= cortou:   # a linha do corte já é do mapa de cima
+                    for c in linhas[cy]:
+                        soltos[id(c)] = r
+
     for cel in celulas:
         b = None
         if cel.num_tok.bloco_letra:
             b = cel.num_tok.bloco_letra
         if b is None and rotulos:
+            excluir = soltos.get(id(cel))
             melhor, d_melhor = None, None
             for r in rotulos:
+                if r is excluir:
+                    continue
                 d = dist_ret(r["rect"], cel.num_tok.bbox)
-                if d <= 260.0 and (d_melhor is None or d < d_melhor):
+                if teto is not None and d > teto:
+                    continue
+                if d_melhor is None or d < d_melhor:
                     melhor, d_melhor = r, d
             if melhor is not None:
                 b = melhor["texto"]
         if b is None:
             b = titulo_bloco
         cel.bloco = b
+    # unifica nomes curtos ('A', letra do código "A 801" ou do título) com
+    # rótulos completos da mesma página ('BLOCO A') — um bloco, um nome só
+    por_letra = {}
+    for r in rotulos:
+        partes = r["texto"].split()
+        if len(partes) == 2:
+            por_letra.setdefault(partes[1].upper(), partes[0].upper() + " " + partes[1].upper())
+    for cel in celulas:
+        if cel.bloco and len(cel.bloco) <= 3:
+            cheio = por_letra.get(cel.bloco.strip().upper())
+            if cheio:
+                cel.bloco = cheio
 
 
 # ----------------------------------------------------------------------------
@@ -927,6 +1008,34 @@ def definir_pavimentos(celulas, words, page_h):
                         c.pav_dig = pref
                     elif len(dig) <= 2:
                         c.obs = (c.obs + " código curto").strip()
+        # segunda chance (mapa escalonado): célula com código curto entre as
+        # DUAS sub-fileiras do MESMO andar — o número de cima e o de baixo
+        # têm o mesmo dígito de pavimento. Ex.: '01' entre as linhas 602/604
+        # e 603/605 → 601. A expansão por banda acima falha quando o vão do
+        # escalonamento passa do limite da banda, e o código ficava curto
+        # ('01') e sem pavimento.
+        com_dg = [x for x in celulas if x.pav_dig is not None]
+        for c in celulas:
+            if c.pav_dig is not None or len(c.num_tok.dados["dig"]) >= 3:
+                continue
+            acima = [x for x in com_dg if x.num_tok.cy < c.num_tok.cy]
+            abaixo = [x for x in com_dg if x.num_tok.cy > c.num_tok.cy]
+            if not acima or not abaixo:
+                continue
+            p_acima = min(acima, key=lambda x: c.num_tok.cy - x.num_tok.cy).pav_dig
+            p_abaixo = min(abaixo, key=lambda x: x.num_tok.cy - c.num_tok.cy).pav_dig
+            if p_acima != p_abaixo:
+                continue
+            dig = c.num_tok.dados["dig"]
+            if len(dig) <= 2 and len(str(p_acima)) + max(2, len(dig)) <= 4:
+                novo = f"{p_acima}{dig.zfill(2)}"
+                if novo not in {x.num_tok.dados["numero"] for x in celulas}:
+                    c.num_tok.dados["numero"] = novo
+                    c.num_tok.dados["dig"] = novo
+                    c.num_tok.expandido = True
+                    c.pav_dig = p_acima
+                else:
+                    c.obs = (c.obs + " código curto").strip()
         for c in celulas:
             c.pav = c.pav_dig
         return "dígitos do código"
