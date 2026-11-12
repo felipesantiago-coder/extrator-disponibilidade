@@ -75,7 +75,10 @@ import sys
 import unicodedata
 from dataclasses import dataclass, field
 
-import fitz  # PyMuPDF
+try:            # PyMuPDF novo (>=1.26) — evita o aviso de deprecação do "fitz"
+    import pymupdf as fitz
+except ImportError:
+    import fitz  # PyMuPDF antigo
 
 # ----------------------------------------------------------------------------
 # Constantes gerais

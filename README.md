@@ -14,6 +14,25 @@ python extrator_disponibilidade.py mapa.pdf --config ajustes.json   # opcional
 
 Dependências: `pip install -r requirements.txt` (PyMuPDF + openpyxl).
 
+## Interface gráfica (aplicativo instalável para o desktop)
+
+A pasta [`interface-grafica/`](interface-grafica/) contém um **aplicativo de
+desktop com ícone próprio no menu do sistema** (Linux/GNOME, testado no Solus):
+
+- janela intuitiva: **arraste os PDFs** (ou use *Adicionar PDFs*), escolha a
+  pasta de destino (opcional), clique em **Gerar Excel** e acompanhe a barra
+  de progresso e o resultado arquivo por arquivo;
+- gera o mesmo `.xlsx` (+ `.csv` opcional, padrão BR) do modo terminal;
+- instalação sem `sudo`: `./instalar.sh` cria o lançador, o ícone no menu de
+  aplicativos e o comando `extrator-disponibilidade`; `./desinstalar.sh` remove tudo;
+- detalhes por item (dois cliques na linha): unidades por status, legenda
+  encontrada e avisos.
+
+```
+cd interface-grafica
+./instalar.sh          # → menu de aplicativos: "Extrator de Disponibilidade"
+```
+
 ## Saída (.xlsx)
 
 | Aba | Conteúdo |
@@ -70,6 +89,7 @@ Para um novo empreendimento com regra própria, basta adicionar uma linha na tab
 | Arquivo | Papel |
 | --- | --- |
 | `extrator_disponibilidade.py` | extrator principal (v3 generalizado) |
+| `interface-grafica/` | aplicativo instalável de desktop (GUI GTK 3 + instalador + ícone) |
 | `verificar.py` | QA determinístico por PDF: pixel (150 dpi) × status atribuído, completude vetorial e chips excluídos |
 | `regressao_referencia.py` | compara a extração fresh do PDF de referência com a planilha entregue |
 | `rodar_campanha.py` | roda o extrator em lote sobre uma pasta de PDFs |
