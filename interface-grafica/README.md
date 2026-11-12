@@ -25,6 +25,31 @@ Funciona no **Solus (GNOME)** e em qualquer Linux com Python 3 e GTK 3.
 - O **Status é sempre um dos três valores padrão**: `Disponível`,
   `Reservada` ou `Vendida` — para todas as unidades, sem exceção.
 
+### De onde vem cada status (nenhuma unidade fica "não identificada")
+
+A origem do status é auditável linha a linha na planilha:
+
+1. **Legenda do próprio PDF** — a forma normal: a cor da célula casa com uma
+   ficha da legenda cujo rótulo é texto do PDF ("LIVRE", "RESERVADO QB",
+   "VENDIDO HOUSE"…). É a imensa maioria das unidades.
+2. **Ajuste de empreendimento** — exceções registradas (Venice Park: verde =
+   Disponível + coluna *Permutante*; Illuminato/Unité: verde = Vendida).
+3. **Regra fixa de tons** — usada só quando o PDF não expõe a legenda como
+   texto (legenda rasterizada como imagem, ou rótulos convertidos em curvas),
+   ou quando uma cor de célula não tem entrada na legenda: azul/vermelho →
+   `Vendida`; amarelo/verde/bege/cinza → `Reservada`; branco/sem
+   preenchimento → `Disponível`. Regra determinística, sem IA e sem OCR.
+   **Nesses casos a linha da unidade traz a nota na coluna Observação**
+   ("status por tom — família …") e o método fica declarado na aba Legenda e
+   no painel de detalhes do aplicativo — nada é decidido de forma silenciosa.
+4. **Célula sem preenchimento** (papel branco) → `Disponível`; a Observação
+   registra "célula sem preenchimento" quando isso acontece.
+
+Validação: campanha com 19 mapas reais (2.762 unidades) conferida por duas
+verificações independentes — cor do pixel renderizado × status atribuído e
+completude vetorial (nenhuma célula com número pode ficar de fora) — com
+**0 divergências** e **0 unidades com status fora do padrão**.
+
 O motor de extração é o mesmo já validado em 19 mapas reais (DEMARTINI,
 VENICE PARK, UNION, QPG, VIVACITÉ, Villa Bianco, Vitta, Solar Brasilis,
 PORTAL DO PARQUE, ILLUMINATO, UNITÉ, MOMENT, LET PARQUE, RODRIGO MUNIZ,
@@ -53,7 +78,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.5.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.6.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -173,7 +198,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.5) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.6) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,

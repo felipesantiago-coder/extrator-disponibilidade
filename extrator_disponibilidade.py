@@ -2257,6 +2257,11 @@ def finalizar_pagina(prep, legenda, cfg: Config, avisos):
         if so_tons:
             status, fam = status_por_tom(cel.cor, cfg)
             origem = f"tom {fam}"
+            # documento cuja legenda INTEIRA não é texto vetorial: registra na
+            # Observação que o status veio da regra de tons (nada fica como
+            # "não identificado" — cada linha diz de onde o status veio)
+            extra = f"status por tom — família {fam} (legenda não vetorial)"
+            obs = (obs + " " + extra).strip()
         else:
             st, origem = casar_cor(cel.cor, legenda, cfg)
             if st is None:

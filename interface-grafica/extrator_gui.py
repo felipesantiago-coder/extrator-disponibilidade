@@ -80,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.5"
+VERSAO = "1.6"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
@@ -553,6 +553,14 @@ class Janela(Gtk.Window):
                 ]
                 if res.get("csv"):
                     linhas.append(f"CSV: {res['csv']}")
+                if res.get("metodo_legenda"):
+                    linhas += ["", f"Método da legenda: {res['metodo_legenda']}"]
+                    if res.get("usou_tom"):
+                        linhas.append(
+                            "Obs.: parte ou todo o status veio da REGRA DE TONS "
+                            "(a legenda deste PDF não é texto vetorial); cada "
+                            "unidade nessa situação traz a nota na coluna "
+                            "Observação da planilha.")
                 if res.get("legenda"):
                     linhas += ["", "Legenda encontrada:"]
                     linhas += [f"  • {o} → {s}  ({hx})" for o, s, hx in res["legenda"]]

@@ -98,6 +98,8 @@ def processar_pdf(caminho_pdf, pasta_saida=None, gerar_csv=True, nome_saida=None
         "avisos": list(avisos),
         "legenda": [(it.rotulo_original or it.status, it.status,
                      eng.hex_rgb_str(it.rgb)) for it in legenda],
+        "metodo_legenda": metodo_leg,
+        "usou_tom": bool(usou_tom),
     }
 
 
@@ -144,6 +146,7 @@ def processar_lote(caminhos, pasta_saida=None, gerar_csv=True, progresso=None):
                 "xlsx": None, "csv": None, "unidades": 0,
                 "status": {s: 0 for s in STATUS_PADRAO},
                 "pavimentos": 0, "outras": 0, "avisos": [], "legenda": [],
+                "metodo_legenda": "", "usou_tom": False,
             }
             falhas += 1
             msg = f"erro — {r['erro']}"
