@@ -77,7 +77,9 @@ Nada é instalado com root: tudo fica em `~/.local/share/extrator-disponibilidad
 ## Como usar
 
 1. Abra o **Extrator de Disponibilidade** no menu de aplicativos.
-2. **Arraste os PDFs** para a lista ou clique em *Adicionar PDFs*.
+2. Na tela inicial, clique no botão grande **Enviar PDFs** — ou arraste os
+   PDFs para dentro da janela, ou use *Adicionar PDFs* (na barra de título
+   ou no rodapé).
    - Arquivos repetidos são ignorados; a lista pode ser limpa ou ter itens
      removidos antes de gerar.
 3. (Opcional) Em **Salvar em → Alterar…**, escolha a pasta de destino.
@@ -172,8 +174,9 @@ python3 atualizador.py
 ```
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
-versão nova direto do GitHub. Alternativa: extrair o zip 1.3 por cima da
-pasta (ou substituir só o `extrator_gui.py` pelo do repositório).
+versão nova direto do GitHub. Alternativa: extrair o zip mais recente
+(1.4) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,
 no Solus: `sudo eopkg install python3-pymupdf python3-openpyxl` e rode o
