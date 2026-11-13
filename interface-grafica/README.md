@@ -45,6 +45,44 @@ A origem do status é auditável linha a linha na planilha:
 4. **Célula sem preenchimento** (papel branco) → `Disponível`; a Observação
    registra "célula sem preenchimento" quando isso acontece.
 
+### Lojas fora, garagens dentro — quadros GARDENS e LOJAS (v1.10)
+
+O térreo do **Bloco A do Vitta** reúne, na mesma página, quadros de tipos
+de unidade diferentes numerados de forma parecida: **LOJAS 01–06** (com
+zero à esquerda) e **GARDENS 1–5** (sem zero). Até a v1.9 o extrator
+invertia o papel deles: as lojas entravam na aba Unidades (como "BLOCO B,
+sem pavimento") e as garagens ficavam de fora — só apareciam, sem número,
+na aba complementar *Outras células*.
+
+Correção — regras geométricas gerais, sem caso de arquivo embutido:
+
+- **Unidades sob um título LOJA(S)** são excluídas da planilha (o
+  disponibilidade de unidades não deve conter lojas); o aplicativo registra
+  o aviso "N unidade(s) do tipo LOJA excluída(s)". Um rótulo "Loja" SEM
+  números abaixo dele (Rodrigo Muniz, loja real desenhada com rótulo
+  próprio) continua intacto;
+- **Células do quadro GARDENS com numeração própria** (dígito solto de 1-2
+  dígitos + área + rótulo GARDEM) viram unidades **G1, G2, G3…** na aba
+  Unidades — o prefixo G resolve a ambiguidade com lojas "01" e com os
+  apartamentos "101"; frações GARDEN sem número (Solar Brasilis) seguem
+  para *Outras células* como antes;
+- o bloco da garagem é herdado da **coluna de células acima** (no Vitta A,
+  a coluna 2xx do BLOCO A — o rótulo "BLOCO B", mais perto à esquerda,
+  enganaria); as garagens também ficam de fora da análise de "corridas"
+  de células, que sem isso perdia o corte que devolve as torres ao rótulo
+  certo;
+- números "G<n>" não participam da expansão de códigos curtos de
+  pavimento ("G1" nunca vira "1G1").
+
+Resultado no Bloco A do Vitta: **6 lojas fora, 5 garagens dentro**
+(G1 Disponível 105,67 m²; G2 Vendida 75,73; G3 Disponível 80,57; G4
+Vendida 75,73; G5 Reservada 77,58), total 148 unidades
+(78 Disponíveis, 17 Reservadas, 53 Vendidas). Nos outros 18 mapas, a
+saída ficou **idêntica byte a byte** à v1.9 (comparação unidade a unidade
+de todas as colunas).
+
+---
+
 ### Metragem íntegra — posse forte e leitura de faixa (v1.9)
 
 Segunda auditoria completa da metragem nos 19 mapas (diferença célula a
@@ -173,7 +211,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.9.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.10.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -293,7 +331,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.9) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.10) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,

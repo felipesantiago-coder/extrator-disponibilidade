@@ -10,7 +10,7 @@ set -e
 
 APP_ID="extrator-disponibilidade"
 APP_NOME="Extrator de Disponibilidade"
-VERSAO="1.8"
+VERSAO="1.10"
 DIR_INST="$HOME/.local/share/$APP_ID"
 DIR_APP="$HOME/.local/share/applications"
 DIR_ICONES="$HOME/.local/share/icons/hicolor"

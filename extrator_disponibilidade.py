@@ -510,6 +510,71 @@ def promover_letra_prefixo(toks):
                 t.bloco_letra = letra
 
 
+def promover_gardens_numerados(toks):
+    """GARDENS com numeração própria de 1-2 dígitos (Vitta Bloco A: quadro
+    'GARDENS' com células '4 / 75,73m² / GARDEM'): o dígito solto (tipo
+    'outro' — RE_UNID exige 2-4 dígitos) vira unidade 'G<n>'. O prefixo G
+    resolve a ambiguidade com as lojas do mesmo mapa, numeradas com zero à
+    esquerda ('01'-'06').
+    Exige o TRIO dígito+área+marcador GARDEN num raio curto: frações sem
+    número (Solar Brasilis C — vão para 'Outras células') e unidades já
+    numeradas '101 - GARDEN' (Solar A/B) não são tocadas."""
+    gardens = [t for t in toks if t.tipo == "marcador"
+               and t.dados.get("marcador") == "GARDEN"]
+    if not gardens:
+        return
+    livres = [t for t in toks
+              if t.tipo == "outro" and t.texto.strip().isdigit()
+              and 1 <= len(t.texto.strip()) <= 2]
+    if not livres:
+        return
+    areas = [t for t in toks if t.tipo == "area"]
+    for g in gardens:
+        cand = [d for d in livres
+                if abs(d.cx - g.cx) <= 24.0 and abs(d.cy - g.cy) <= 18.0]
+        if not cand:
+            continue
+        d = min(cand, key=lambda o: math.hypot(o.cx - g.cx, o.cy - g.cy))
+        # assinatura da célula de garagem: área encostada ao dígito
+        if not any(abs(a.cx - d.cx) <= 24.0 and abs(a.cy - d.cy) <= 18.0
+                   for a in areas):
+            continue
+        n = "G" + d.texto.strip()
+        d.tipo = "unidade"
+        d.dados = {"dig": n, "apt": None, "suf": "", "numero": n,
+                   "cob": False, "garagem": True}
+        d.garagem = True
+        livres.remove(d)
+
+
+def excluir_unidades_loja(toks, avisos, pno):
+    """Unidades sob um título 'LOJA(S)' são lojas, não apartamentos (Vitta
+    Bloco A: '01'-'06' sob 'LOJAS', sem pavimento). O Excel de disponibilidade
+    de unidades não deve contê-las — exclui da extração e avisa na GUI.
+    Um rótulo 'Loja' SEM números de unidade logo abaixo (Rodrigo Muniz: loja
+    real desenhada com rótulo próprio) não é afetado."""
+    tits = [t for t in toks if normaliza(t.texto) in ("LOJA", "LOJAS")]
+    if not tits:
+        return
+    tirar = []
+    for ti in tits:
+        for t in toks:
+            if t.tipo != "unidade" or t.dados.get("garagem"):
+                continue
+            limpo = t.texto.strip()
+            if not (limpo.isdigit() and len(limpo) <= 2):
+                continue
+            if ti.y1 - 2.0 <= t.cy <= ti.y1 + 42.0 \
+                    and abs(t.cx - ti.cx) <= 130.0:
+                tirar.append(t)
+    for t in tirar:
+        t.tipo = "outro"
+        t.dados = {"loja": True}
+    if tirar:
+        avisos.append(f"pág {pno}: {len(tirar)} unidade(s) do tipo LOJA "
+                      "excluída(s) — seção LOJAS do mapa")
+
+
 def achar_celulas(toks, formas_fill, largura_max=None):
     """Menor retângulo de tamanho de célula que contém cada número de unidade.
     O número precisa estar ≥70% dentro do retângulo — balões/constrois que
@@ -1476,7 +1541,10 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
     soltos = {}   # id(célula) -> rótulo que abre mão dela
     for r in rotulos:
         vencidas = [c for c in celulas if vencedor.get(id(c)) is r
-                    and r["rect"].y0 > c.num_tok.cy]
+                    and r["rect"].y0 > c.num_tok.cy
+                    and not c.num_tok.dados.get("garagem")]
+        # (garagens fora da análise de corridas: com elas o x-span acumulado
+        #  infla e o corte que devolve as torres ao rótulo de cima não abre)
         if len(vencidas) < 2:
             continue
         linhas = {}
@@ -1506,6 +1574,24 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
         b = None
         if cel.num_tok.bloco_letra:
             b = cel.num_tok.bloco_letra
+        if b is None and cel.num_tok.dados.get("garagem"):
+            # GARDEN numerado ('G1'…) herda o bloco da COLUNA de células
+            # acima, na mesma faixa x — o rótulo mais próximo engana quando
+            # o quadro de garagens fica sob a coluna de outro bloco (Vitta A:
+            # quadro GARDENS sob a coluna 2xx do BLOCO A, com o rótulo
+            # vertical 'BLOCO B' mais perto à esquerda). As células de cima
+            # já foram atribuídas (ordem crescente de cy).
+            acima = [c2 for c2 in celulas
+                     if c2 is not cel
+                     and not c2.num_tok.dados.get("garagem")
+                     and c2.bloco
+                     and c2.num_tok.cy < cel.num_tok.cy - 5.0
+                     and not (c2.num_tok.x1 < cel.num_tok.x0 - 20.0
+                              or c2.num_tok.x0 > cel.num_tok.x1 + 20.0)]
+            if acima:
+                viz = min(acima, key=lambda c2: dist_ret(
+                    c2.num_tok.bbox, cel.num_tok.bbox))
+                b = viz.bloco
         if b is None and rotulos:
             excluir = soltos.get(id(cel))
             melhor, d_melhor = None, None
@@ -1660,6 +1746,8 @@ def definir_pavimentos(celulas, words, page_h):
             if max(prefs.values()) / len(banda) < 0.5:
                 continue  # banda com pavimentos mistos sem maioria — não expande
             for c in banda:
+                if c.num_tok.dados.get("garagem"):
+                    continue  # 'G1' não vira '1G1' — garagem não tem pavimento
                 dig = c.num_tok.dados["dig"]
                 if len(dig) < 3:
                     novo = f"{pref}{dig.zfill(2)}"
@@ -1679,7 +1767,8 @@ def definir_pavimentos(celulas, words, page_h):
         # ('01') e sem pavimento.
         com_dg = [x for x in celulas if x.pav_dig is not None]
         for c in celulas:
-            if c.pav_dig is not None or len(c.num_tok.dados["dig"]) >= 3:
+            if (c.pav_dig is not None or len(c.num_tok.dados["dig"]) >= 3
+                    or c.num_tok.dados.get("garagem")):
                 continue
             acima = [x for x in com_dg if x.num_tok.cy < c.num_tok.cy]
             abaixo = [x for x in com_dg if x.num_tok.cy > c.num_tok.cy]
@@ -2745,6 +2834,8 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
     toks = classificar(words, cfg)
     promover_letra_prefixo(toks)
     reclassificar_areas_ponto(toks)
+    promover_gardens_numerados(toks)
+    excluir_unidades_loja(toks, avisos, pno)
     cel_por_num = achar_celulas(toks, formas_fill,
                                 largura_max=0.55 * page.rect.width)
     celulas = montar_celulas(toks, formas_fill, cel_por_num)
