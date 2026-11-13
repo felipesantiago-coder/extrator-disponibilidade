@@ -45,6 +45,32 @@ A origem do status é auditável linha a linha na planilha:
 4. **Célula sem preenchimento** (papel branco) → `Disponível`; a Observação
    registra "célula sem preenchimento" quando isso acontece.
 
+### Bloco único por página — anotação da torre vizinha não captura unidades (v1.11)
+
+A página do **Bloco A do Vitta** traz, na margem esquerda, um rótulo
+vertical **"BLOCO B"** — referência desenhada à torre vizinha, do mesmo jeito
+que o "VIA M3" vertical no meio do mapa. Como ele fica colado à fileira do
+pav. 1, o rótulo vizinho vencia o título por proximidade e as **11 unidades
+101–111 entravam como BLOCO B**. O caso espelhado existia no Bloco B: um
+"BLOCO A" solto sob a fileira do pav. 1 rotulava as 101–111 de lá como
+BLOCO A.
+
+Correção — regra geométrica geral, sem caso de arquivo embutido:
+
+- se a **linha de título do topo** da página nomeia exatamente um bloco e
+  **todo** rótulo fora dela aponta para um único outro bloco, sem declarar
+  pavimento, a página descreve um bloco só: **todas as unidades recebem o
+  bloco do título** (Vitta A → 148 un., todas BLOCO A; Vitta B → 143 un.,
+  todas BLOCO B);
+- mapas legítimos de vários blocos continuam intocados: o Portal do Parque
+  II traz **A e B na própria linha de título** (dois rótulos de topo); UNION
+  e Venice têm vários rótulos de seção (muitas vezes com pavimento
+  declarado, "BLOCO B - 3º PAV"); o QPG não tem rótulo de bloco na linha
+  mais alta — nenhuma dessas páginas cai na regra;
+- regressão linha a linha contra a v1.10: os outros **17 mapas saem
+  byte-idênticos**; nos dois Vitta muda só a coluna Bloco das 11 unidades
+  do pav. 1 (área, status e observação intactos).
+
 ### Lojas fora, garagens dentro — quadros GARDENS e LOJAS (v1.10)
 
 O térreo do **Bloco A do Vitta** reúne, na mesma página, quadros de tipos
@@ -211,7 +237,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.10.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.11.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -331,7 +357,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.10) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.11) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,

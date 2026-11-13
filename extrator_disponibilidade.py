@@ -1175,6 +1175,9 @@ def detectar_blocos(words, titulo_bloco: str | None):
             continue
         chave = round(y0 / 3.0)
         linhas.setdefault(chave, []).append((x0, y0, x1, y1, w))
+    # linha de texto mais alta da página = carimbo/título (marca rótulos
+    # dela para a regra da CARTULA ÚNICA em atribuir_blocos)
+    chave_topo = min(linhas) if linhas else None
     rotulos = []
     for chave, itens in linhas.items():
         itens.sort()
@@ -1239,7 +1242,8 @@ def detectar_blocos(words, titulo_bloco: str | None):
                     rotulos.append({"texto": f"{m.group(1).upper()} {m.group(2).upper()}",
                                     "tipo": m.group(1).upper(),
                                     "pav_txt": pav_txt,
-                                    "rect": fitz.Rect(x0, y0, x1, y1)})
+                                    "rect": fitz.Rect(x0, y0, x1, y1),
+                                    "topo": chave == chave_topo})
     # --- rótulos verticais: palavra-chave rotacionada + código encostado ---
     for x0, y0, x1, y1, w in verticais:
         kw = w.strip(" .:,;").upper()
@@ -1279,7 +1283,7 @@ def detectar_blocos(words, titulo_bloco: str | None):
             texto = f"{kw} {comp[4].upper()}"
             rect_v |= fitz.Rect(comp[0], comp[1], comp[2], comp[3])
         rotulos.append({"texto": texto, "tipo": kw, "pav_txt": None,
-                        "rect": rect_v})
+                        "rect": rect_v, "topo": False})
     return rotulos, titulo_bloco
 
 
@@ -1435,6 +1439,33 @@ def titulo_da_pagina(page):
 
 
 def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
+    # CARTULA ÚNICA (página de um bloco só): a linha de título do topo nomeia
+    # exatamente um bloco X e TODO rótulo fora dela aponta para um único
+    # outro bloco Y ≠ X, sem declarar pavimento — anotação da torre VIZINHA
+    # desenhada na borda do mapa, não cabeçalho de seção (Vitta A: 'BLOCO B'
+    # vertical na margem esquerda, colado à fileira do pav. 1; Vitta B:
+    # 'BLOCO A' sob a fileira do pav. 1). Sem seção legítima, a página
+    # inteira descreve o bloco do título: todas as células → X, senão o
+    # rótulo vizinho captura por proximidade a fileira do pav. 1 inteira.
+    # Mapas legítimos de vários blocos ficam de fora: PORTAL_DO_PARQUE II
+    # traz A e B na PRÓPRIA linha de título (2 rótulos topo); UNION/Venice
+    # têm ≥3 letras e rótulos de seção (com pavimento declarado); QPG não
+    # tem rótulo de bloco na linha mais alta.
+    _topo = [r for r in rotulos if r.get("topo")]
+    if (len(_topo) == 1 and len(rotulos) >= 2
+            and len(_topo[0]["texto"].split()) == 2):
+        _letra_x = _topo[0]["texto"].split()[1]
+        _fora = [r for r in rotulos if r is not _topo[0]]
+        _letras_y = {r["texto"].split()[-1].upper() for r in _fora}
+        if (len(_letras_y) == 1 and _letra_x not in _letras_y
+                and all(r.get("pav_txt") is None for r in _fora)):
+            for cel in celulas:
+                cel.bloco = cel.num_tok.bloco_letra or _topo[0]["texto"]
+            for cel in celulas:      # letra solta ('A' do código) vira o
+                if cel.bloco and len(cel.bloco) <= 3 \
+                        and cel.bloco.strip().upper() == _letra_x:
+                    cel.bloco = _topo[0]["texto"]   # nome completo do título
+            return
     # Vários rótulos distintos na página (dois mapas lado a lado, torres
     # empilhadas): a célula pertence ao rótulo MAIS PRÓXIMO, sem teto de
     # distância — em páginas assim o teto curto deixava as faixas inferiores
