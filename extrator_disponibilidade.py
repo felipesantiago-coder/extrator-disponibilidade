@@ -1761,11 +1761,13 @@ def costurar_lajes(celulas, rotulos, avisos, pno):
         pint = [c for c in celss if _pintada(c) and sufixo(c) is not None]
         if len(sufs) < 3 or len(pint) < 2:
             continue
-        # núcleo: maior cadeia contígua de sufixos pintados (vão > 3 quebra)
+        # núcleo: maior cadeia contígua de sufixos pintados (vão > 4 quebra —
+        # o buraco de 3 células roubadas, 16-18 da ponta do Bloco E, não
+        # parte a laje 01-22 em duas cadeias)
         ufs = sorted({sufixo(c) for c in pint})
         cadeias, atual = [], [ufs[0]]
         for s in ufs[1:]:
-            if s - atual[-1] > 3:
+            if s - atual[-1] > 4:
                 cadeias.append(atual)
                 atual = [s]
             else:
@@ -1774,9 +1776,21 @@ def costurar_lajes(celulas, rotulos, avisos, pno):
         cd = max(cadeias, key=lambda c2: (c2[-1] - c2[0], len(c2)))
         lo, hi = cd[0], cd[-1]
         nuc = {s for s in ufs if lo <= s <= hi}
+        # a laje nunca repete unidade: células pintadas com o MESMO sufixo —
+        # a cópia mais distante do centro do corpo é célula capturada por
+        # engano (a ponta estrangeira) e sai do envelope (v1.13)
+        cxs = sorted(c.num_tok.cx for c in celss)
+        med = cxs[len(cxs) // 2]
+        por_suf = collections.defaultdict(list)
+        for c in pint:
+            por_suf[sufixo(c)].append(c)
+        fica = set()
+        for celss_s in por_suf.values():
+            fica.add(id(min(celss_s, key=lambda c2: abs(c2.num_tok.cx - med))))
         # envelope: maior aglomerado x das células do núcleo (vão > 25 quebra)
         nuc_cels = sorted((c for c in celss
-                           if sufixo(c) is not None and sufixo(c) in nuc),
+                           if sufixo(c) is not None and sufixo(c) in nuc
+                           and (not _pintada(c) or id(c) in fica)),
                           key=lambda c: c.num_tok.x0)
         agl, atual = [], [nuc_cels[0]]
         for c in nuc_cels[1:]:
@@ -1799,9 +1813,9 @@ def costurar_lajes(celulas, rotulos, avisos, pno):
     if len(info) < 2:
         return 0
 
-    def nota(T, s, excl):
+    def nota(T, s):
         d = info[T]
-        S = set(d["painted"]) - excl
+        S = d["painted"]
         if s in S:
             return 0            # a laje do T já tem esse número pintado
         if S and d["lo"] <= s <= d["hi"]:
@@ -1843,10 +1857,9 @@ def costurar_lajes(celulas, rotulos, avisos, pno):
                   and le["x1"] < c.num_tok.cx < ri["x0"]]
             if not go:
                 continue
-            excl = {sufixo(c) for c in go}
             for c in go:
                 s = sufixo(c)
-                e, dd = nota(esq, s, excl), nota(dir_, s, excl)
+                e, dd = nota(esq, s), nota(dir_, s)
                 alvo = None
                 if e == 2 and dd == 0:
                     alvo = esq

@@ -71,7 +71,7 @@ Correção — regra geométrica geral, sem caso de arquivo embutido:
   byte-idênticos**; nos dois Vitta muda só a coluna Bloco das 11 unidades
   do pav. 1 (área, status e observação intactos).
 
-### Tira de torres e costura de lajes — Venice Park (v1.12)
+### Tira de torres e costura de lajes — Venice Park (v1.13)
 
 Três famílias de erro de proximidade no Venice Park, todas corrigidas com
 regras geométricas gerais:
@@ -91,6 +91,17 @@ regras geométricas gerais:
   "TORRE" continua inferida pela família de códigos (regra da v1.x);
 - régua: lajes completas — A 01-22 (pav. ímpares 13-22), B 01-19,
   E 01-22, D1 01-10, D2 11-19, C1 01-09, C3 20-28.
+
+- **fecho da costura (v1.13)**: o núcleo da laje passa a tolerar buracos de
+  até 3 células (a seção 16-18 roubada não parte mais a laje 01-22 do Bloco
+  E em duas cadeias — os trios 616-618/816-818/1016-1018 migram para o
+  Bloco E); e quando um prédio tem células pintadas com o MESMO sufixo na
+  página (a laje nunca repete unidade), a cópia mais distante do centro do
+  corpo sai do envelope e migra para o vizinho cuja laje tem o sufixo como
+  buraco — caso do "1010" duplicado do pav. 10 (a fração da ponta esquerda
+  do Bloco B capturada como BLOCO A). Régua final extraída: A 01-22 (pav.
+  ímpares 13-22), B 01-19, E 01-22, D1 01-10, D2 11-19, C1 01-09,
+  C3 20-28 — 841 unidades, 0 divergências pixel×status.
 
 ### Lojas fora, garagens dentro — quadros GARDENS e LOJAS (v1.10)
 
@@ -258,7 +269,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.12.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.13.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -378,7 +389,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.12) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.13) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,

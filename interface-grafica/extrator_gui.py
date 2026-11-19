@@ -80,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.12"
+VERSAO = "1.13"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
