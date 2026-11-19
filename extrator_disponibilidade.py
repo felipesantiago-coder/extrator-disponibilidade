@@ -1247,8 +1247,12 @@ def detectar_blocos(words, titulo_bloco: str | None):
     # --- rótulos verticais: palavra-chave rotacionada + código encostado ---
     for x0, y0, x1, y1, w in verticais:
         kw = w.strip(" .:,;").upper()
-        if kw not in ("BLOCO", "TORRE", "ETAPA"):
+        # 'JUNTA' no lugar de 'TORRE': a página de térreo do Venice Park rotula
+        # as seções da faixa lateral como 'JUNTA C2'/'JUNTA C3' — mesmo
+        # tratamento, normalizando o nome para TORRE
+        if kw not in ("BLOCO", "TORRE", "ETAPA", "JUNTA"):
             continue
+        tipo_eff = "TORRE" if kw == "JUNTA" else kw
         comp = None; dcomp = None
         for x2, y2, x22, y22, w2, *rest in words:
             if (x2, y2, x22, y22, w2) == (x0, y0, x1, y1, w):
@@ -1278,11 +1282,11 @@ def detectar_blocos(words, titulo_bloco: str | None):
             if dcomp is None or gap < dcomp:
                 comp, dcomp = (x2, y2, x22, y22, w2n), gap
         rect_v = fitz.Rect(x0, y0, x1, y1)
-        texto = kw
+        texto = tipo_eff
         if comp is not None:
-            texto = f"{kw} {comp[4].upper()}"
+            texto = f"{tipo_eff} {comp[4].upper()}"
             rect_v |= fitz.Rect(comp[0], comp[1], comp[2], comp[3])
-        rotulos.append({"texto": texto, "tipo": kw, "pav_txt": None,
+        rotulos.append({"texto": texto, "tipo": tipo_eff, "pav_txt": None,
                         "rect": rect_v, "topo": False})
     return rotulos, titulo_bloco
 
@@ -1382,9 +1386,16 @@ def reconciliar_blocos(preps, avisos):
             perto = [T for T, d in dpos.items() if d <= banda]
             if not perto:
                 continue
-            # dentro da banda, vence a maioria de votos; empate → não mexe
+            # dentro da banda, vence a maioria de votos; empate só se resolve
+            # pela posição com margem CLARA (2×): os 101-109 do térreo do
+            # Venice casam tanto com a TORRE C1 quanto com a TORRE D1 (9×9) —
+            # a distância ao layout decide (C1 ~0.15 vs D1 ~0.40)
             v_max = max(cand[T] for T in perto)
             top = [T for T in perto if cand[T] == v_max]
+            if len(top) > 1 and v_max >= 0.6 * len(cl):
+                ordem = sorted(top, key=lambda T: dpos[T])
+                if dpos[ordem[0]] * 2.0 <= dpos[ordem[1]]:
+                    top = [ordem[0]]
             if len(top) != 1 or v_max < 0.6 * len(cl):
                 continue
             T = top[0]
@@ -2858,11 +2869,12 @@ def _chave_bloco(b):
 
 def _chave_unidade(u, tem_bloco: bool):
     """Ordem das linhas da aba Unidades (e do CSV).
-    Com blocos: BLOCO (alfabética) → página → pavimento → número.
+    Com blocos: BLOCO (alfabética) → pavimento CRESCENTE (térreo → 1º → …,
+    independente da ordem das páginas no PDF, que pode ser pav. 10→1) → número.
     Sem blocos: página → pavimento → número (comportamento original)."""
     num = int(re.sub(r"\D", "", u.numero) or 0)
     if tem_bloco:
-        return (_chave_bloco(u.bloco), u.pagina, _chave_pav(u.pav), num, u.numero)
+        return (_chave_bloco(u.bloco), _chave_pav(u.pav), num, u.numero)
     return (u.pagina, _chave_pav(u.pav), num, u.numero)
 
 

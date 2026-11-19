@@ -71,7 +71,7 @@ Correção — regra geométrica geral, sem caso de arquivo embutido:
   byte-idênticos**; nos dois Vitta muda só a coluna Bloco das 11 unidades
   do pav. 1 (área, status e observação intactos).
 
-### Tira de torres e costura de lajes — Venice Park (v1.13)
+### Tira de torres e costura de lajes — Venice Park (v1.14)
 
 Três famílias de erro de proximidade no Venice Park, todas corrigidas com
 regras geométricas gerais:
@@ -102,6 +102,21 @@ regras geométricas gerais:
   do Bloco B capturada como BLOCO A). Régua final extraída: A 01-22 (pav.
   ímpares 13-22), B 01-19, E 01-22, D1 01-10, D2 11-19, C1 01-09,
   C3 20-28 — 841 unidades, 0 divergências pixel×status.
+
+- **página de térreo com "JUNTA" no lugar de "TORRE" (v1.14)**: a página do
+  1º andar do Venice rotula as seções da faixa lateral como "JUNTA C2"/
+  "JUNTA C3" (e uma "JUNTA" sem código no topo, onde as demais páginas têm
+  "TORRE C1"). O motor agora aceita a palavra-chave vertical JUNTA como
+  TORRE: os 120-128 passam a TORRE C3 pelo rótulo e os 101-109, pegos pelo
+  rótulo nu "TORRE", são reconciliados pela família de códigos (o empate
+  9×9 entre TORRE C1 e TORRE D1 se resolve pela distância ao layout,
+  margem 2×) — o térreo da faixa deixou de virar "BLOCO C" e as 38
+  unidades do 1º andar seguem no Excel como nas demais páginas;
+- **ordem crescente de andares**: a aba "Unidades" (e o CSV) ordena por
+  bloco → pavimento crescente (térreo → 1º → …) → número, sem depender da
+  ordem das páginas no PDF (no Venice as páginas vão do pav. 10 ao 1, o
+  que deixava os andares decrescentes). A coluna "Página" continua
+  registando a página real de origem.
 
 ### Lojas fora, garagens dentro — quadros GARDENS e LOJAS (v1.10)
 
@@ -269,7 +284,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.13.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.14.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -389,7 +404,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.13) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.14) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,
