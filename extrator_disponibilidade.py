@@ -1495,9 +1495,23 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
             dono_de_topo = _r0
 
     def candidato(r, cel):
+        rect = r["rect"]
+        # TORRE VERTICAL empilhada com o dono de topo AUSENTE (a tira de
+        # torres do Venice Park: 'TORRE C1'/'TORRE C3' verticais com as
+        # células dos DOIS lados): o rótulo só disputa células na própria
+        # banda x (±40 do centro). As células da torre abraçam o rótulo
+        # (|Δx| ≤ ~25); a ponta da laje do prédio vizinho fica a ≥50 —
+        # sem a banda, o rótulo da tira capturava por proximidade a seção
+        # direita do Bloco B (unidades 13-15) quando o rótulo completo
+        # faltava na página. No mapa-pirâmide (QPG: 'BLOCO 1' dono de topo
+        # e 'TORRE 03' vertical na BORDA, células só de um lado, Δx até
+        # ~72) a banda x não se aplica.
+        if (r.get("tipo") == "TORRE" and rect.height > rect.width
+                and dono_de_topo is None
+                and abs(cel.num_tok.cx - (rect.x0 + rect.x1) / 2) > 40.0):
+            return False
         if dono_de_topo is None or r is dono_de_topo:
             return True
-        rect = r["rect"]
         if rect.height <= rect.width:
             return True
         return rect.y0 - 45.0 <= cel.num_tok.cy <= rect.y1 + 45.0
@@ -1692,6 +1706,170 @@ def atribuir_blocos(celulas, rotulos, titulo_bloco, cfg: Config):
                         c.obs = (c.obs + " bloco ajustado pela família de "
                                  "códigos da corrida").strip()
                         c.bloco = maj
+
+
+def costurar_lajes(celulas, rotulos, avisos, pno):
+    """Costura as LAJES entre prédios vizinhos: pares de rótulos cujos
+    ENVELOPES deixam um vão entre si, com células atribuídas a um deles
+    dentro do vão.
+
+    Três defeitos de proximidade que sobrevivem à atribuição por rótulo
+    mais próximo (Venice Park):
+      - célula na COSTURA entre duas torres do mesmo prédio (a fração
+        "205 42,05" entre TORRE D1 e TORRE D2): o rótulo da direita fica
+        alguns pontos mais perto e a captura, embora o sufixo (05)
+        preenche um buraco da laje da esquerda (01-10) e não existe na
+        laje pintada da direita (11-19);
+      - células da PONTA da laje de um prédio (a seção direita do Bloco E:
+        16, 17, 18) capturadas pelo rótulo TORRE D1 do vizinho — o sufixo
+        preenche o buraco da laje do Bloco E (01-22) e está fora do
+        intervalo pintado de D1 (01-10);
+      - a fração da PONTA esquerda de um prédio (o "310 42,05" do Bloco B,
+        encostado no vão entre os prédios A e B) capturada pelo balão do
+        Bloco A — e o caso espelho: DUAS células com o mesmo código (a
+        legítima, dentro do corpo, e a roubada, na ponta) no mesmo bloco.
+
+    A LAJE de cada prédio é um intervalo contínuo de sufixos (2 últimos
+    dígitos). O NÚCLEO da laje é a maior cadeia contígua de sufixos
+    PINTADOS (fill ≠ branco/papel — as frações brancas têm buracos
+    legítimos); o envelope do prédio é o maior aglomerado x das células
+    cujo sufixo pertence ao núcleo — células com sufixo fora do núcleo
+    (a seção roubada de outro prédio, a fração da costura) ficam FORA do
+    envelope e o vão entre prédios vizinhos se abre. As células do vão
+    são julgadas pela família de sufixos EXCLUINDO-as dos dois lados (o
+    ladrão não valida o próprio roubo): muda para o lado cuja laje tem o
+    sufixo como BURACO (nota 2) contra nada/estender (nota ≤ 1); 2×2 cai
+    para o envelope mais próximo (margem ≥ 2×). Prédios empilhados (faixas
+    verticais distintas) nunca são vizinhos. Regras determinísticas, sem
+    caso de arquivo embutido.
+    """
+    def _pintada(c):
+        # fill branco #FFFFFF (célula pintada de branco, não papel) não conta
+        return c.cor is not None and not all(v >= 0.98 for v in c.cor)
+
+    def sufixo(c):
+        n = c.num_tok.dados.get("numero") or ""
+        return int(n[-2:]) if len(n) >= 3 and n[-2:].isdigit() else None
+
+    por = collections.defaultdict(list)
+    for c in celulas:
+        if c.num_tok and c.bloco:
+            por[c.bloco].append(c)
+    info = {}
+    for texto, celss in por.items():
+        sufs = [s for s in (sufixo(c) for c in celss) if s is not None]
+        pint = [c for c in celss if _pintada(c) and sufixo(c) is not None]
+        if len(sufs) < 3 or len(pint) < 2:
+            continue
+        # núcleo: maior cadeia contígua de sufixos pintados (vão > 3 quebra)
+        ufs = sorted({sufixo(c) for c in pint})
+        cadeias, atual = [], [ufs[0]]
+        for s in ufs[1:]:
+            if s - atual[-1] > 3:
+                cadeias.append(atual)
+                atual = [s]
+            else:
+                atual.append(s)
+        cadeias.append(atual)
+        cd = max(cadeias, key=lambda c2: (c2[-1] - c2[0], len(c2)))
+        lo, hi = cd[0], cd[-1]
+        nuc = {s for s in ufs if lo <= s <= hi}
+        # envelope: maior aglomerado x das células do núcleo (vão > 25 quebra)
+        nuc_cels = sorted((c for c in celss
+                           if sufixo(c) is not None and sufixo(c) in nuc),
+                          key=lambda c: c.num_tok.x0)
+        agl, atual = [], [nuc_cels[0]]
+        for c in nuc_cels[1:]:
+            if c.num_tok.x0 - max(x.num_tok.x1 for x in atual) > 25.0:
+                agl.append(atual)
+                atual = [c]
+            else:
+                atual.append(c)
+        agl.append(atual)
+        corpo = max(agl, key=lambda p: (len(p),
+                     max(x.num_tok.x1 for x in p) - min(x.num_tok.x0 for x in p)))
+        info[texto] = {
+            "painted": {sufixo(c) for c in pint},
+            "lo": lo, "hi": hi,
+            "x0": min(c.num_tok.x0 for c in corpo),
+            "x1": max(c.num_tok.x1 for c in corpo),
+            "y0": min(c.num_tok.cy for c in celss),
+            "y1": max(c.num_tok.cy for c in celss),
+        }
+    if len(info) < 2:
+        return 0
+
+    def nota(T, s, excl):
+        d = info[T]
+        S = set(d["painted"]) - excl
+        if s in S:
+            return 0            # a laje do T já tem esse número pintado
+        if S and d["lo"] <= s <= d["hi"]:
+            return 2            # preenche buraco da laje do T
+        if S and (s == d["hi"] + 1 or s == d["lo"] - 1):
+            return 1            # estende a laje do T
+        return 0
+
+    nomes = list(info)
+    movidas = 0
+    for i, U in enumerate(nomes):
+        iu = info[U]
+        for V in nomes[i + 1:]:
+            iv = info[V]
+            # prédios empilhados (faixas verticais distintas) não se tocam
+            if iu["y1"] < iv["y0"] - 10.0 or iv["y1"] < iu["y0"] - 10.0:
+                continue
+            if iu["x1"] < iv["x0"]:
+                esq, dir_ = U, V
+            elif iv["x1"] < iu["x0"]:
+                esq, dir_ = V, U
+            else:
+                continue
+            le, ri = info[esq], info[dir_]
+            if ri["x0"] - le["x1"] < 12.0:
+                continue
+            # vizinhança: nenhum outro prédio da mesma faixa vertical tem
+            # envelope estritamente entre os dois (senão o par não é a
+            # fronteira real — o vizinho de além é o dono do vão)
+            if any(W not in (U, V)
+                   and info[W]["x0"] > le["x1"] and info[W]["x1"] < ri["x0"]
+                   and info[W]["y0"] < max(iu["y1"], iv["y1"])
+                   and info[W]["y1"] > min(iu["y0"], iv["y0"])
+                   for W in nomes):
+                continue
+            go = [c for c in celulas
+                  if c.num_tok and c.bloco in (U, V)
+                  and sufixo(c) is not None
+                  and le["x1"] < c.num_tok.cx < ri["x0"]]
+            if not go:
+                continue
+            excl = {sufixo(c) for c in go}
+            for c in go:
+                s = sufixo(c)
+                e, dd = nota(esq, s, excl), nota(dir_, s, excl)
+                alvo = None
+                if e == 2 and dd == 0:
+                    alvo = esq
+                elif dd == 2 and e == 0:
+                    alvo = dir_
+                elif e == 2:
+                    # 2×2: a célula é ≥2× mais perto de um dos envelopes
+                    de = c.num_tok.cx - le["x1"]
+                    di = ri["x0"] - c.num_tok.cx
+                    if di >= 2.0 * de:
+                        alvo = esq
+                    elif de >= 2.0 * di:
+                        alvo = dir_
+                if alvo and alvo != c.bloco:
+                    era = c.bloco
+                    c.bloco = alvo
+                    c.obs = (c.obs + " bloco corrigido pela costura da laje "
+                             f"(era {era})").strip()
+                    movidas += 1
+    if movidas:
+        avisos.append(f"pág {pno}: {movidas} célula(s) com bloco corrigido "
+                      "pela costura da laje entre prédios vizinhos")
+    return movidas
 
 
 # ----------------------------------------------------------------------------
@@ -2903,6 +3081,7 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
     titulo_bloco = titulo_da_pagina(page)
     rotulos, _ = detectar_blocos(words, titulo_bloco)
     atribuir_blocos(celulas, rotulos, titulo_bloco, cfg)
+    costurar_lajes(celulas, rotulos, avisos, pno)
     metodo_pav = definir_pavimentos(celulas, words, page.rect.height)
 
     # --- teste de visibilidade: número encoberto por balão/carimbo não existe

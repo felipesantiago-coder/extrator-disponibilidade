@@ -71,6 +71,27 @@ Correção — regra geométrica geral, sem caso de arquivo embutido:
   byte-idênticos**; nos dois Vitta muda só a coluna Bloco das 11 unidades
   do pav. 1 (área, status e observação intactos).
 
+### Tira de torres e costura de lajes — Venice Park (v1.12)
+
+Três famílias de erro de proximidade no Venice Park, todas corrigidas com
+regras geométricas gerais:
+
+- **Rótulo TORRE vertical só alcança a própria banda x (±40 pt)**: nas
+  páginas sem o código da torre ("TORRE" solto) e mesmo com ele, o rótulo
+  da tira capturava por proximidade a seção direita do Bloco B — as
+  unidades 13-15 de cada pavimento entravam como TORRE C1. A numeração
+  correta da torre C1 é 01-09 em todos os andares (9 unidades/pavimento);
+- **Costura de lajes**: o envelope de cada prédio passa a ser o maior
+  aglomerado de células cujo sufixo pertence ao NÚCLEO da laje (a maior
+  cadeia contígua de sufixos pintados). Células na costura entre prédios
+  vizinhos (a fração "X05" entre TORRE D1/D2, a ponta direita do Bloco E
+  16-18, a fração "X10" da ponta esquerda do Bloco B) mudam para o lado
+  cuja laje tem o sufixo como buraco — preenche-laje (nota 2) vence
+  estender-lhe (nota ≤ 1). A identidade da torre rotulada só como
+  "TORRE" continua inferida pela família de códigos (regra da v1.x);
+- régua: lajes completas — A 01-22 (pav. ímpares 13-22), B 01-19,
+  E 01-22, D1 01-10, D2 11-19, C1 01-09, C3 20-28.
+
 ### Lojas fora, garagens dentro — quadros GARDENS e LOJAS (v1.10)
 
 O térreo do **Bloco A do Vitta** reúne, na mesma página, quadros de tipos
@@ -237,7 +258,7 @@ sudo eopkg install python3-gobject libgtk-3
 ## Instalação (3 passos, sem sudo)
 
 1. Extraia o arquivo `Extrator-Disponibilidade-<versão>.zip` (ex.:
-   `Extrator-Disponibilidade-1.11.zip`) em qualquer pasta.
+   `Extrator-Disponibilidade-1.12.zip`) em qualquer pasta.
 2. Abra um terminal dentro da pasta extraída (no Nautilus: clique com o
    botão direito → *Abrir terminal*; ou no Ptyxis: `cd` até a pasta).
 3. Rode:
@@ -357,7 +378,7 @@ python3 atualizador.py
 
 O atualizador funciona pelo terminal, sem interface gráfica, e baixa a
 versão nova direto do GitHub. Alternativa: extrair o zip mais recente
-(1.11) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
+(1.12) por cima da pasta (ou substituir só o `extrator_gui.py` pelo do
 repositório).
 
 **Falha ao instalar PyMuPDF/openpyxl** — verifique a internet. Sem internet,
