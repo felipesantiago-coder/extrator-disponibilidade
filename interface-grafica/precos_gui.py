@@ -1,4 +1,11 @@
-"""Janela GTK para conferir e atualizar preços de venda."""
+"""Janela GTK para conferir e atualizar preços de venda.
+
+Os três arquivos do empreendimento (PDF de disponibilidade, Excel atual e
+PDF de preços) são enviados de forma separada e organizada: cada um tem uma
+entrada própria, preenchida pelo botão ou arrastando o arquivo para o espaço
+dele. As escolhas ficam lembradas entre sessões (precos_arquivos.json) e são
+restauradas quando os arquivos ainda existem.
+"""
 import json
 import re
 import threading
@@ -11,6 +18,32 @@ from openpyxl.utils.cell import get_column_letter
 
 from precos_motor import (auditoria, carregar_planilha, conferir, ler_precos,
                            mapa_disponibilidade, salvar_copia)
+
+ARQ_ULTIMOS = Path(__file__).with_name("precos_arquivos.json")
+PAPIS_ULTIMOS = ("disponibilidade", "excel", "precos")
+
+
+def ler_ultimos():
+    """Últimos arquivos enviados em cada entrada (vazios se não houver registro)."""
+    try:
+        dados = json.loads(ARQ_ULTIMOS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    return {k: Path(v) for k, v in dados.items()
+            if k in PAPIS_ULTIMOS and isinstance(v, str) and v.strip()}
+
+
+def gravar_ultimos(selecoes):
+    """Registra os caminhos atuais para restaurar na próxima abertura."""
+    try:
+        dados = {k: str(v) for k, v in selecoes.items()
+                 if k in PAPIS_ULTIMOS and v}
+        ARQ_ULTIMOS.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n",
+                               encoding="utf-8")
+    except OSError:
+        pass  # sem persistência o fluxo continua; só não restaura na próxima vez
 
 
 def rotulo(texto, classe=None):
@@ -174,18 +207,24 @@ class JanelaPrecos(Gtk.Window):
         titulo = rotulo("Atualize preços e status por unidade", "title")
         titulo.set_markup("<big><b>Atualize preços e status por unidade</b></big>")
         self.config.pack_start(titulo, False, False, 0)
-        self.config.pack_start(rotulo("Escolha os dois PDFs e o Excel atual do mesmo empreendimento. Confira as mudanças antes de salvar.", "dim-label"), False, False, 0)
+        self.config.pack_start(rotulo("Envie cada arquivo do empreendimento na sua entrada: pelo botão ou arrastando o arquivo para o espaço dele. Confira as mudanças antes de salvar.", "dim-label"), False, False, 0)
         grid = Gtk.Grid(row_spacing=8, column_spacing=10)
         self.config.pack_start(grid, False, False, 0)
-        self.pdf_nome = rotulo("Nenhum PDF selecionado")
-        self.xlsx_nome = rotulo("Nenhuma planilha selecionada")
-        self.status_nome = rotulo("Nenhum mapa selecionado")
-        for row, name, action, label in (
-                (0, "PDF de disponibilidade…", self.escolher_disponibilidade, self.status_nome),
-                (1, "Excel atual…", self.escolher_excel, self.xlsx_nome),
-                (2, "PDF de preços…", self.escolher_pdf, self.pdf_nome)):
-            grid.attach(botao(name, action), 0, row, 1, 1)
-            grid.attach(label, 1, row, 3, 1)
+        self.slots = {}
+        for row, (chave, titulo, extensao, descricao, vazio, escolher, definir) in enumerate((
+                ("disponibilidade", "PDF de disponibilidade…", "pdf",
+                 "o mapa de disponibilidade (PDF vetorial)", "Nenhum mapa selecionado",
+                 self.escolher_disponibilidade, self.definir_disponibilidade),
+                ("excel", "Excel atual…", "xlsx",
+                 "a planilha atual do empreendimento (.xlsx)", "Nenhuma planilha selecionada",
+                 self.escolher_excel, self.definir_excel),
+                ("precos", "PDF de preços…", "pdf",
+                 "a tabela de preços (PDF)", "Nenhum PDF selecionado",
+                 self.escolher_pdf, self.definir_precos))):
+            grid.attach(self._montar_slot(chave, titulo, extensao, descricao, vazio,
+                                          escolher, definir), 0, row, 4, 1)
+        self.faltantes = rotulo("", "dim-label")
+        self.config.pack_start(self.faltantes, False, False, 0)
         self.aba = Gtk.ComboBoxText()
         self.col_unidade = Gtk.ComboBoxText()
         self.col_preco = Gtk.ComboBoxText()
@@ -249,6 +288,8 @@ class JanelaPrecos(Gtk.Window):
             widget.connect("changed", self.invalidar)
         self.agrupar.connect("toggled", self.invalidar)
         self.show_all()
+        self.ultimos = ler_ultimos()
+        self._restaurar_ultimos()
         self.modo_alterado()
 
     def escolher_csv_precos(self, _):
@@ -274,6 +315,7 @@ class JanelaPrecos(Gtk.Window):
         self.resumo.set_text("Compare os arquivos para ver a prévia.")
         self.exportar_btn.set_sensitive(False)
         self.csv_btn.set_sensitive(False)
+        self._atualizar_faltantes()
 
     def montar_conferencia(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=18)
@@ -309,40 +351,145 @@ class JanelaPrecos(Gtk.Window):
         d.run()
         d.destroy()
 
+    # ------------------------------------------- envio organizado --
+    def _montar_slot(self, chave, titulo, extensao, descricao, vazio, escolher, definir):
+        """Uma entrada separada por arquivo: botão, rótulo, Limpar e arrastar-e-soltar."""
+        linha = Gtk.Box(spacing=8)
+        linha.pack_start(botao(titulo, escolher), False, False, 0)
+        nome = rotulo(vazio, "dim-label")
+        nome.set_hexpand(True)
+        linha.pack_start(nome, True, True, 0)
+        limpar = botao("Limpar", lambda _b: self._limpar_slot(chave))
+        limpar.set_sensitive(False)
+        linha.pack_start(limpar, False, False, 0)
+        area = Gtk.EventBox()
+        area.add(linha)
+        area.set_tooltip_text(f"Arraste para cá {descricao} ou use o botão ao lado.")
+        alvo = Gtk.TargetEntry.new("text/uri-list", 0, 0)
+        area.drag_dest_set(Gtk.DestDefaults.ALL, [alvo], Gdk.DragAction.COPY)
+        area.connect("drag-data-received", self._ao_arrastar, chave)
+        self.slots[chave] = {"nome": nome, "limpar": limpar, "extensao": extensao,
+                             "descricao": descricao, "vazio": vazio, "definir": definir}
+        return area
+
+    def _ao_arrastar(self, _area, _ctx, _x, _y, data, _info, _tempo, chave):
+        slot = self.slots[chave]
+        for uri in data.get_uris():
+            try:
+                caminho, _host = GLib.filename_from_uri(uri)
+            except Exception:  # noqa: BLE001
+                continue
+            if not caminho:
+                continue
+            caminho = Path(caminho)
+            if caminho.suffix.lower() != "." + slot["extensao"]:
+                self.status.set_text(f"“{caminho.name}” não é {slot['descricao']} — "
+                                     f"este espaço recebe um arquivo .{slot['extensao']}.")
+                continue
+            slot["definir"](caminho)
+            break
+
+    def _preencher_slot(self, chave, path):
+        slot = self.slots[chave]
+        slot["nome"].set_text(path.name)
+        slot["nome"].get_style_context().remove_class("dim-label")
+        slot["nome"].set_tooltip_text(str(path))
+        slot["limpar"].set_sensitive(True)
+        self.ultimos[chave] = path
+        gravar_ultimos(self.ultimos)
+
+    def _limpar_slot(self, chave):
+        atributo = {"disponibilidade": "pdf_status", "excel": "xlsx", "precos": "pdf"}[chave]
+        setattr(self, atributo, None)
+        slot = self.slots[chave]
+        slot["nome"].set_text(slot["vazio"])
+        slot["nome"].get_style_context().add_class("dim-label")
+        slot["nome"].set_tooltip_text("")
+        slot["limpar"].set_sensitive(False)
+        self.ultimos.pop(chave, None)
+        gravar_ultimos(self.ultimos)
+        self.invalidar()
+
+    def _atualizar_faltantes(self):
+        selecoes = (("PDF de disponibilidade", self.pdf_status),
+                    ("Excel atual", self.xlsx),
+                    ("PDF de preços", self.pdf))
+        faltando = ", ".join(nome for nome, caminho in selecoes if caminho is None)
+        self.faltantes.set_text(("Falta enviar: " + faltando + ".") if faltando else
+                                "Os três arquivos estão enviados — confira as colunas e compare as unidades.")
+
+    def _restaurar_ultimos(self):
+        rotulos = {"disponibilidade": "PDF de disponibilidade", "excel": "Excel atual",
+                   "precos": "PDF de preços"}
+        restaurados = []
+        for chave, definir in (("disponibilidade", self.definir_disponibilidade),
+                               ("excel", self._abrir_excel),
+                               ("precos", self.definir_precos)):
+            caminho = self.ultimos.get(chave)
+            if caminho is None or not caminho.is_file():
+                self.ultimos.pop(chave, None)
+                continue
+            try:
+                aceito = definir(caminho)
+            except Exception:  # noqa: BLE001 — arquivo movido/corrompido não bloqueia a abertura
+                aceito = False
+            if aceito:
+                restaurados.append(rotulos[chave])
+            else:
+                self.ultimos.pop(chave, None)
+        gravar_ultimos(self.ultimos)
+        if restaurados:
+            self.status.set_text("Restaurados da sessão anterior: "
+                                 + ", ".join(restaurados) + ".")
+
     def escolher_disponibilidade(self, _):
         path = arquivo(self, "Escolher o mapa de disponibilidade", "pdf")
         if path:
-            self.pdf_status = path
-            self.status_nome.set_text(path.name)
-            self.invalidar()
+            self.definir_disponibilidade(path)
 
     def escolher_pdf(self, _):
         path = arquivo(self, "Escolher tabela de vendas", "pdf")
         if path:
-            self.pdf = path
-            self.pagina = 1
-            self.pdf_nome.set_text(path.name)
-            self.invalidar()
+            self.definir_precos(path)
 
     def escolher_excel(self, _):
         path = arquivo(self, "Escolher planilha de unidades", "xlsx")
-        if not path:
-            return
+        if path:
+            self._abrir_excel(path)
+
+    def definir_disponibilidade(self, path):
+        self.pdf_status = path
+        self._preencher_slot("disponibilidade", path)
+        self.invalidar()
+        return True
+
+    def definir_precos(self, path):
+        self.pdf = path
+        self.pagina = 1
+        self._preencher_slot("precos", path)
+        self.invalidar()
+        return True
+
+    def definir_excel(self, path):
+        self.xlsx = path
+        self._preencher_slot("excel", path)
+        self.invalidar()
+        return True
+
+    def _abrir_excel(self, path):
         try:
             workbook = carregar_planilha(path)
         except Exception as exc:
             self.msg(str(exc))
-            return
-        self.xlsx = path
+            return False
         self.catalogo = {sheet.title: [cell.value for cell in sheet[1]] for sheet in workbook.worksheets}
         workbook.close()
-        self.xlsx_nome.set_text(path.name)
         self.aba.remove_all()
         for sheet in self.catalogo:
             self.aba.append(sheet, sheet)
         if not self.aba.set_active_id(self.perfil["excel"].get("aba", "")):
             self.aba.set_active(0)
-        self.invalidar()
+        return self.definir_excel(path)
 
     def listar_colunas(self, *_):
         sheet = self.aba.get_active_id()

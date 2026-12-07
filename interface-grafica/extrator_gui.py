@@ -80,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.17"
+VERSAO = "1.18"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
@@ -139,7 +139,9 @@ class Janela(Gtk.Window):
         hb.pack_start(self.btn_add)
 
         self.btn_precos = Gtk.Button(label="Atualizar empreendimento")
-        self.btn_precos.set_tooltip_text("Cruzar os PDFs de disponibilidade e preços com o Excel atual")
+        self.btn_precos.set_tooltip_text(
+            "Enviar separado e organizado: PDF de disponibilidade, Excel atual "
+            "e PDF de preços — cada arquivo na sua entrada, com arrastar-e-soltar")
         self.btn_precos.connect("clicked", self._abrir_precos)
         hb.pack_start(self.btn_precos)
 
@@ -356,13 +358,17 @@ class Janela(Gtk.Window):
     def _adicionar_caminhos(self, caminhos):
         existentes = {r[COL_CAM].casefold() for r in self.store}
         novos = 0
+        repetidos = 0
+        outros = []               # não-PDF (ex.: o Excel do empreendimento)
         for cam in caminhos:
             cam = os.path.abspath(cam)
             if not cam.lower().endswith(".pdf"):
+                outros.append(os.path.basename(cam))
                 continue
             if not os.path.isfile(cam):
                 continue
             if cam.casefold() in existentes:
+                repetidos += 1
                 continue
             self.store.append([cam, os.path.basename(cam),
                                "Aguardando", 0, "", CINZA])
@@ -370,10 +376,25 @@ class Janela(Gtk.Window):
             novos += 1
         if novos:
             self._atualizar_botoes()
-            self._atualizar_status()
-        else:
+            if outros:
+                self._atualizar_status(
+                    f"{novos} PDF(s) adicionado(s). Fora da lista: "
+                    + ", ".join(outros[:3]) + ("…" if len(outros) > 3 else "")
+                    + " — esta lista recebe apenas mapas; o Excel e o PDF de preços "
+                    "são enviados em “Atualizar empreendimento”.")
+            else:
+                self._atualizar_status()
+        elif outros:
+            self._atualizar_status(
+                "Nenhum PDF adicionado — " + ", ".join(outros[:3])
+                + ("…" if len(outros) > 3 else "")
+                + " não é mapa. O Excel atual e o PDF de preços têm entradas "
+                "próprias (arrastar-e-soltar incluído) em “Atualizar empreendimento”.")
+        elif repetidos:
             self._atualizar_status("Nenhum PDF novo adicionado "
-                                   "(arquivos repetidos ou não-PDF são ignorados).")
+                                   "(os arquivos já estavam na lista).")
+        else:
+            self._atualizar_status("Nenhum PDF novo adicionado.")
 
     def _linha_por_indice(self, i):
         try:

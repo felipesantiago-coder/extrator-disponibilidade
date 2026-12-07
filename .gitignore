@@ -15,3 +15,6 @@ venv/
 .DS_Store
 Thumbs.db
 erro.log
+
+# Estado do aplicativo (últimos arquivos enviados em "Atualizar empreendimento")
+precos_arquivos.json

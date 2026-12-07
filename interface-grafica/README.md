@@ -27,8 +27,15 @@ Funciona no **Solus (GNOME)** e em qualquer Linux com Python 3 e GTK 3.
 
 ### Atualizar empreendimento
 
-1. Abra **Atualizar empreendimento** e selecione três arquivos do mesmo
-   empreendimento: **PDF de disponibilidade**, **Excel atual** e **PDF de preços**.
+1. Abra **Atualizar empreendimento**. Os três arquivos do mesmo
+   empreendimento são enviados de forma **separada e organizada** — cada um
+   tem uma entrada própria: **PDF de disponibilidade**, **Excel atual** e
+   **PDF de preços**. Preencha cada entrada pelo botão ou **arrastando o
+   arquivo para o espaço dela** (a entrada recusa o tipo errado com um aviso).
+   **Limpar** troca um arquivo sem perder os outros, a linha “Falta enviar”
+   mostra o que ainda não foi escolhido e as escolhas ficam **lembradas entre
+   sessões** (restauradas na próxima abertura quando os arquivos ainda
+   existirem; o registro fica em `precos_arquivos.json`, só no seu computador).
 2. Confira a aba e as colunas de unidade, preço, status e pavimento. Use
    **Opções para outros formatos** para indicar a tipologia e o bloco no Excel.
 3. Em **Leitura dos preços**, mantenha **Detectar cabeçalhos automaticamente**
