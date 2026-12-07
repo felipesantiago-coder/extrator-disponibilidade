@@ -25,6 +25,40 @@ Funciona no **Solus (GNOME)** e em qualquer Linux com Python 3 e GTK 3.
 - O **Status é sempre um dos três valores padrão**: `Disponível`,
   `Reservada` ou `Vendida` — para todas as unidades, sem exceção.
 
+### Atualizar preços de venda
+
+1. Abra **Atualizar preços** no cabeçalho. Escolha a tabela de vendas em PDF e
+   a planilha XLSX de unidades.
+2. Selecione a aba, a coluna de unidade e a de preço no Excel. Use **Marcar no
+   PDF** para arrastar sobre as colunas de unidade e **valor total**. Use
+   **Perfil Moment** para carregar o mapeamento da tabela de dezembro de 2026
+   do Moment Noroeste.
+3. Clique em **Comparar unidades**. Confira os preços por unidade, incluindo
+   as células que ficarão em branco. A prévia também pode ser salva em CSV.
+4. Use **Salvar Excel atualizado** para gravar uma nova planilha. O preço
+   vem diretamente do PDF. Unidades ausentes no PDF ficam com preço em
+   branco. Unidades presentes apenas no PDF aparecem no resumo.
+
+Use **Salvar perfil** para reutilizar o mapeamento nas próximas tabelas do
+mesmo layout. As coordenadas marcadas valem para as páginas selecionadas.
+Perfis JSON também aceitam `ajustes_por_pagina` por número de página para
+aplicar faixas diferentes. Nos campos de coordenadas, use vírgula para
+separar os limites e ponto para decimais. As opções avançadas permitem
+restringir as páginas e as linhas lidas e ajustar o padrão de unidade ou
+preço, por exemplo, quando há subtotais ou rodapés.
+
+O processamento de preços funciona offline, sem IA. Os PDFs precisam ter
+texto selecionável, preço alinhado à unidade e códigos únicos nos dois
+arquivos. Códigos repetidos por bloco exigem identificadores compostos,
+como `A-101`, ou conjuntos separados. Planilhas com recursos avançados ou
+extensões proprietárias do Excel devem ser conferidas após a exportação.
+Para abrir a janela diretamente pelo terminal, use
+`extrator-disponibilidade --precos`.
+
+Se você instalou uma versão anterior à 1.15, execute `bash instalar.sh`
+do pacote atualizado uma vez para instalar os novos módulos. A partir
+dessa instalação, o atualizador reconhece os arquivos da função.
+
 ### De onde vem cada status (nenhuma unidade fica "não identificada")
 
 A origem do status é auditável linha a linha na planilha:

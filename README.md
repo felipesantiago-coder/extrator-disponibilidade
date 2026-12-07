@@ -22,6 +22,8 @@ desktop com ícone próprio no menu do sistema** (Linux/GNOME, testado no Solus)
 - janela intuitiva: **arraste os PDFs** (ou use *Adicionar PDFs*), escolha a
   pasta de destino (opcional), clique em **Gerar Excel** e acompanhe a barra
   de progresso e o resultado arquivo por arquivo;
+- **Atualizar preços** cruza uma tabela de vendas em PDF com um Excel existente,
+  mostra a conferência por unidade e grava uma nova planilha;
 - gera o mesmo `.xlsx` (+ `.csv` opcional, padrão BR) do modo terminal;
 - instalação sem `sudo`: `./instalar.sh` cria o lançador, o ícone no menu de
   aplicativos e o comando `extrator-disponibilidade`; `./desinstalar.sh` remove tudo;

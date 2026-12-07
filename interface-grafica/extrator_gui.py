@@ -80,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.14"
+VERSAO = "1.15"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
@@ -138,6 +138,11 @@ class Janela(Gtk.Window):
         self.btn_add.connect("clicked", self._on_adicionar)
         hb.pack_start(self.btn_add)
 
+        self.btn_precos = Gtk.Button(label="Atualizar preços")
+        self.btn_precos.set_tooltip_text("Cruzar uma tabela de vendas PDF com o Excel de unidades")
+        self.btn_precos.connect("clicked", self._abrir_precos)
+        hb.pack_start(self.btn_precos)
+
         self.btn_gerar = Gtk.Button(label="Gerar Excel")
         self.btn_gerar.set_tooltip_text("Gerar as planilhas dos PDFs da lista")
         self.btn_gerar.get_style_context().add_class("suggested-action")
@@ -148,6 +153,24 @@ class Janela(Gtk.Window):
         self.btn_config.set_tooltip_text("Token do GitHub e atualização automática")
         self.btn_config.connect("clicked", self._on_config)
         hb.pack_end(self.btn_config)
+
+    def _abrir_precos(self, *_):
+        janela = getattr(self, "_janela_precos", None)
+        if janela is None:
+            try:
+                from precos_gui import JanelaPrecos
+            except ImportError as exc:
+                _registrar_erro(f"atualização de preços: {exc}")
+                aviso = Gtk.MessageDialog(
+                    transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+                    buttons=Gtk.ButtonsType.OK, text="Módulo de preços incompleto.")
+                aviso.format_secondary_text("Reinstale o aplicativo pelo pacote completo para carregar esta função.")
+                aviso.run()
+                aviso.destroy()
+                return
+            janela = self._janela_precos = JanelaPrecos(self)
+            janela.connect("destroy", lambda *_: setattr(self, "_janela_precos", None))
+        janela.present()
 
     def _montar_conteudo(self):
         raiz = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -773,6 +796,8 @@ def main():
     args = [a for a in sys.argv[1:] if a.lower().endswith(".pdf")]
     if args:
         j._adicionar_caminhos(args)
+    if "--precos" in sys.argv[1:]:
+        j._abrir_precos()
     Gtk.main()
 
 

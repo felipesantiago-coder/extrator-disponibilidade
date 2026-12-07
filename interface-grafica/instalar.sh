@@ -10,7 +10,7 @@ set -e
 
 APP_ID="extrator-disponibilidade"
 APP_NOME="Extrator de Disponibilidade"
-VERSAO="1.14"
+VERSAO="1.15"
 DIR_INST="$HOME/.local/share/$APP_ID"
 DIR_APP="$HOME/.local/share/applications"
 DIR_ICONES="$HOME/.local/share/icons/hicolor"
@@ -84,14 +84,19 @@ fi
 # 4) Arquivos do aplicativo ---------------------------------------------------
 msg "Copiando arquivos…"
 mkdir -p "$DIR_INST" "$DIR_INST/icone"
-cp -f "$DIR_ORIG/extrator_disponibilidade.py" "$DIR_INST/"
+MOTOR_ORIG="$DIR_ORIG"
+if [ ! -f "$MOTOR_ORIG/extrator_disponibilidade.py" ]; then
+  MOTOR_ORIG="$DIR_ORIG/.."
+fi
+cp -f "$MOTOR_ORIG/extrator_disponibilidade.py" "$DIR_INST/"
+cp -f "$DIR_ORIG/precos_motor.py" "$DIR_ORIG/precos_gui.py" "$DIR_ORIG/precos_moment.json" "$DIR_INST/"
 cp -f "$DIR_ORIG/processamento.py"            "$DIR_INST/"
 cp -f "$DIR_ORIG/extrator_gui.py"             "$DIR_INST/"
 cp -f "$DIR_ORIG/atualizador.py"              "$DIR_INST/"
 cp -f "$DIR_ORIG/executar.sh"                 "$DIR_INST/"
 chmod +x "$DIR_INST/executar.sh"
 cp -f "$DIR_ORIG/versao.json"                 "$DIR_INST/" 2>/dev/null || true
-cp -f "$DIR_ORIG/requirements.txt"            "$DIR_INST/" 2>/dev/null || true
+cp -f "$MOTOR_ORIG/requirements.txt"            "$DIR_INST/" 2>/dev/null || true
 cp -f "$DIR_ORIG/icone/"*.png                 "$DIR_INST/icone/"
 ok "Arquivos em $DIR_INST"
 

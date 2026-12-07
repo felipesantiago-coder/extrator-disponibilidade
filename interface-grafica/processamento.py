@@ -26,6 +26,12 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+# O motor fica ao lado da interface instalada ou na raiz do clone.
+raiz_repo = os.path.dirname(BASE_DIR)
+if not os.path.isfile(os.path.join(BASE_DIR, "extrator_disponibilidade.py")):
+    if os.path.isfile(os.path.join(raiz_repo, "extrator_disponibilidade.py")):
+        sys.path.append(raiz_repo)
+
 import extrator_disponibilidade as eng
 
 STATUS_PADRAO = ("Disponível", "Reservada", "Vendida")

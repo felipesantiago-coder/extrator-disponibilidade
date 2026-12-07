@@ -1,0 +1,6 @@
+{
+  "pdf": {"unidade_x": [25, 55], "preco_x": [429, 493], "tolerancia_y": 3},
+  "padrao_unidade": "[1-6][0-9]{2}",
+  "padrao_preco": "\\d{1,3}(?:\\.\\d{3})+,\\d{2}",
+  "excel": {"aba": "Espelho", "coluna_unidade": "A", "coluna_preco": "H", "linha_inicial": 2, "linha_final": 73}
+}

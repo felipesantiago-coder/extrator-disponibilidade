@@ -51,6 +51,9 @@ AGENTE = "extrator-disponibilidade-atualizador"
 
 MAPA_ARQUIVOS = {
     "extrator_disponibilidade.py": "extrator_disponibilidade.py",
+    "interface-grafica/precos_motor.py": "precos_motor.py",
+    "interface-grafica/precos_gui.py": "precos_gui.py",
+    "interface-grafica/precos_moment.json": "precos_moment.json",
     "interface-grafica/extrator_gui.py": "extrator_gui.py",
     "interface-grafica/processamento.py": "processamento.py",
     "interface-grafica/atualizador.py": "atualizador.py",
@@ -163,7 +166,13 @@ def aplicar_atualizacao(dir_inst, token=None, timeout=120, progresso=None):
     aviso("pacote baixado — extraindo arquivos…")
     atualizados = []
     with tarfile.open(fileobj=io.BytesIO(pacote), mode="r:*") as tar:
-        for membro in tar.getmembers():
+        membros = tar.getmembers()
+        if os.path.isfile(os.path.join(base, "precos_gui.py")):
+            remotos = {m.name.split("/", 1)[-1] for m in membros if m.isfile()}
+            modulo_precos = {rel for rel in MAPA_ARQUIVOS if "/precos_" in rel}
+            if not modulo_precos.issubset(remotos):
+                raise RuntimeError("O pacote remoto ainda não inclui a função Atualizar preços.")
+        for membro in membros:
             if not membro.isfile():
                 continue
             partes = membro.name.split("/", 1)
