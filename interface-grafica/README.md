@@ -25,39 +25,50 @@ Funciona no **Solus (GNOME)** e em qualquer Linux com Python 3 e GTK 3.
 - O **Status é sempre um dos três valores padrão**: `Disponível`,
   `Reservada` ou `Vendida` — para todas as unidades, sem exceção.
 
-### Atualizar preços de venda
+### Atualizar empreendimento
 
-1. Abra **Atualizar preços** no cabeçalho. Escolha a tabela de vendas em PDF e
-   a planilha XLSX de unidades.
-2. Selecione a aba, a coluna de unidade e a de preço no Excel. Use **Marcar no
-   PDF** para arrastar sobre as colunas de unidade e **valor total**. Use
-   **Perfil Moment** para carregar o mapeamento da tabela de dezembro de 2026
-   do Moment Noroeste.
-3. Clique em **Comparar unidades**. Confira os preços por unidade, incluindo
-   as células que ficarão em branco. A prévia também pode ser salva em CSV.
-4. Use **Salvar Excel atualizado** para gravar uma nova planilha. O preço
-   vem diretamente do PDF. Unidades ausentes no PDF ficam com preço em
-   branco. Unidades presentes apenas no PDF aparecem no resumo.
+1. Abra **Atualizar empreendimento** e selecione três arquivos do mesmo
+   empreendimento: **PDF de disponibilidade**, **Excel atual** e **PDF de preços**.
+2. Confira a aba e as colunas de unidade, preço, status e pavimento. Em
+   **Opções para outros formatos**, indique a coluna de tipologia para identificar
+   Gardens pelo texto e a coluna de bloco se houver códigos repetidos.
+3. Use **Marcar no PDF** para selecionar as colunas de unidade e **valor total**
+   da tabela de vendas. **Perfil Moment** preenche o mapeamento da tabela de
+   preços de dezembro de 2026 e do Excel Moment Noroeste.
+4. Use **Comparar unidades** para conferir preços, status e a ordem de saída.
+   **Salvar conferência CSV** cria um relatório com dados anteriores e finais,
+   páginas das fontes e critério de classificação. **Salvar Excel atualizado**
+   cria uma cópia do arquivo, com as abas e colunas do modelo original.
 
-Use **Salvar perfil** para reutilizar o mapeamento nas próximas tabelas do
-mesmo layout. As coordenadas marcadas valem para as páginas selecionadas.
-Perfis JSON também aceitam `ajustes_por_pagina` por número de página para
-aplicar faixas diferentes. Nos campos de coordenadas, use vírgula para
-separar os limites e ponto para decimais. As opções avançadas permitem
-restringir as páginas e as linhas lidas e ajustar o padrão de unidade ou
-preço, por exemplo, quando há subtotais ou rodapés.
+O mapa de disponibilidade é lido pelo mesmo motor de extração da outra tela
+do aplicativo. A condição exibida vem da legenda do mapa ou, quando indicado
+na conferência, das regras de cor do Extrator. Uma unidade ausente no PDF de
+preços fica sem preço. Uma unidade ausente no mapa mantém o status anterior,
+com essa ausência indicada na conferência. Unidades que só aparecem em um
+dos PDFs são contabilizadas e ficam fora da planilha final.
 
-O processamento de preços funciona offline, sem IA. Os PDFs precisam ter
-texto selecionável, preço alinhado à unidade e códigos únicos nos dois
-arquivos. Códigos repetidos por bloco exigem identificadores compostos,
-como `A-101`, ou conjuntos separados. Planilhas com recursos avançados ou
-extensões proprietárias do Excel devem ser conferidas após a exportação.
-Para abrir a janela diretamente pelo terminal, use
-`extrator-disponibilidade --precos`.
+Gardens identificadas pela tipologia, pelo código ou pela identificação no
+mapa recebem pavimento numérico **0** e são movidas para antes do primeiro
+andar. As demais unidades preservam a ordem relativa. Se uma linha que
+precisa mudar de posição tiver célula mesclada ou fórmula especial, o app
+interrompe a exportação. Fórmulas relativas nas linhas movidas acompanham
+a nova posição. Confira referências externas a essas linhas e extensões
+proprietárias do Excel em modelos avançados.
+
+Use **Salvar perfil** para reutilizar o mapeamento em tabelas com o mesmo
+layout. As coordenadas marcadas valem para as páginas selecionadas.
+O perfil JSON aceita `ajustes_por_pagina` para faixas específicas e `bloco`
+no mapeamento do PDF ou por página para qualificar códigos repetidos. Outra
+opção é usar códigos compostos já no PDF de preços, como `A-101`. O app
+interrompe o cruzamento quando a correspondência continua ambígua. Nos
+campos de coordenada, use vírgula entre limites e ponto como decimal.
+
+A operação funciona offline, sem IA. Use um mapa vetorial compatível com
+o Extrator, uma tabela de preços com texto selecionável e um arquivo
+`.xlsx`. Abra diretamente com `extrator-disponibilidade --atualizar`.
 
 Se você instalou uma versão anterior à 1.15, execute `bash instalar.sh`
-do pacote atualizado uma vez para instalar os novos módulos. A partir
-dessa instalação, o atualizador reconhece os arquivos da função.
+do pacote atualizado uma vez para instalar os módulos.
 
 ### De onde vem cada status (nenhuma unidade fica "não identificada")
 

@@ -9,7 +9,8 @@ import fitz
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 from openpyxl.utils.cell import get_column_letter
 
-from precos_motor import auditoria, carregar_planilha, comparar, dados_pdf, salvar_copia
+from precos_motor import (auditoria, carregar_planilha, conferir, dados_pdf,
+                           mapa_disponibilidade, salvar_copia)
 
 
 def rotulo(texto, classe=None):
@@ -148,16 +149,16 @@ class MapaPDF(Gtk.Dialog):
 
 class JanelaPrecos(Gtk.Window):
     def __init__(self, pai=None):
-        super().__init__(title="Atualizar preços de venda", transient_for=pai, destroy_with_parent=True)
+        super().__init__(title="Atualizar preços e disponibilidade", transient_for=pai, destroy_with_parent=True)
         self.set_default_size(960, 600)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-        self.pdf = self.xlsx = self.resultado = None
+        self.pdf = self.pdf_status = self.xlsx = self.resultado = None
         self.pagina = 1
         self.catalogo = {}
         self.fechada = False
         self.connect("destroy", lambda _: setattr(self, "fechada", True))
         self.perfil = {"pdf": {}, "excel": {}}
-        header = Gtk.HeaderBar(title="Atualizar preços", subtitle="Tabela de vendas PDF → Excel")
+        header = Gtk.HeaderBar(title="Atualizar empreendimento", subtitle="Preços e disponibilidade no Excel atual")
         header.set_show_close_button(True)
         self.set_titlebar(header)
         header.pack_end(botao("Abrir perfil", self.abrir_perfil))
@@ -169,35 +170,44 @@ class JanelaPrecos(Gtk.Window):
         self.config = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=20)
         scroll.add(self.config)
         self.tabs.append_page(scroll, Gtk.Label(label="1. Arquivos e colunas"))
-        titulo = rotulo("Atualize o valor de venda por unidade", "title")
-        titulo.set_markup("<big><b>Atualize o valor de venda por unidade</b></big>")
+        titulo = rotulo("Atualize preços e status por unidade", "title")
+        titulo.set_markup("<big><b>Atualize preços e status por unidade</b></big>")
         self.config.pack_start(titulo, False, False, 0)
-        self.config.pack_start(rotulo("Selecione a tabela de vendas e o Excel. Confira as correspondências antes de exportar.", "dim-label"), False, False, 0)
+        self.config.pack_start(rotulo("Escolha os dois PDFs e o Excel atual do mesmo empreendimento. Confira as mudanças antes de salvar.", "dim-label"), False, False, 0)
         grid = Gtk.Grid(row_spacing=8, column_spacing=10)
         self.config.pack_start(grid, False, False, 0)
         self.pdf_nome = rotulo("Nenhum PDF selecionado")
         self.xlsx_nome = rotulo("Nenhuma planilha selecionada")
-        for row, name, action, label in ((0, "Escolher PDF…", self.escolher_pdf, self.pdf_nome),
-                                          (1, "Escolher Excel…", self.escolher_excel, self.xlsx_nome)):
+        self.status_nome = rotulo("Nenhum mapa selecionado")
+        for row, name, action, label in (
+                (0, "PDF de disponibilidade…", self.escolher_disponibilidade, self.status_nome),
+                (1, "Excel atual…", self.escolher_excel, self.xlsx_nome),
+                (2, "PDF de preços…", self.escolher_pdf, self.pdf_nome)):
             grid.attach(botao(name, action), 0, row, 1, 1)
             grid.attach(label, 1, row, 3, 1)
         self.aba = Gtk.ComboBoxText()
         self.col_unidade = Gtk.ComboBoxText()
         self.col_preco = Gtk.ComboBoxText()
+        self.col_status = Gtk.ComboBoxText()
+        self.col_pavimento = Gtk.ComboBoxText()
+        self.col_tipo = Gtk.ComboBoxText()
+        self.col_bloco = Gtk.ComboBoxText()
         self.aba.connect("changed", self.listar_colunas)
         self.inicial = Gtk.SpinButton.new_with_range(2, 1048576, 1)
         self.final = Gtk.Entry(placeholder_text="Última linha usada")
         self.faixa_unidade = Gtk.Entry(placeholder_text="Ex.: 25, 55")
         self.faixa_preco = Gtk.Entry(placeholder_text="Ex.: 429, 493")
-        for row, (name, widget) in enumerate((("Aba do Excel", self.aba), ("Unidade no Excel", self.col_unidade),
-                ("Preço no Excel", self.col_preco), ("Primeira linha de dados", self.inicial),
-                ("Última linha de dados", self.final), ("Coluna de unidade no PDF", self.faixa_unidade),
-                ("Coluna de valor total no PDF", self.faixa_preco)), start=2):
+        campos = (("Aba do Excel", self.aba), ("Unidade no Excel", self.col_unidade),
+                  ("Preço no Excel", self.col_preco), ("Status no Excel", self.col_status),
+                  ("Pavimento no Excel", self.col_pavimento), ("Primeira linha de dados", self.inicial),
+                  ("Última linha de dados", self.final), ("Coluna de unidade no PDF de preços", self.faixa_unidade),
+                  ("Coluna de valor total no PDF de preços", self.faixa_preco))
+        for row, (name, widget) in enumerate(campos, start=3):
             grid.attach(rotulo(name), 0, row, 1, 1)
             widget.set_hexpand(True)
             grid.attach(widget, 1, row, 2, 1)
-        grid.attach(botao("Marcar no PDF…", lambda _: self.marcar("unidade", self.faixa_unidade)), 3, 7, 1, 1)
-        grid.attach(botao("Marcar no PDF…", lambda _: self.marcar("valor total", self.faixa_preco)), 3, 8, 1, 1)
+        grid.attach(botao("Marcar no PDF…", lambda _: self.marcar("unidade", self.faixa_unidade)), 3, 10, 1, 1)
+        grid.attach(botao("Marcar no PDF…", lambda _: self.marcar("valor total", self.faixa_preco)), 3, 11, 1, 1)
         avancado = Gtk.Expander(label="Opções para outros formatos")
         self.config.pack_start(avancado, False, False, 0)
         opcoes = Gtk.Grid(row_spacing=8, column_spacing=10, margin_top=8)
@@ -207,17 +217,20 @@ class JanelaPrecos(Gtk.Window):
         self.faixa_y = Gtk.Entry(placeholder_text="Ex.: 120, 540 (vazio = página toda)")
         self.agrupar = Gtk.CheckButton(label="Agrupar palavras na mesma coluna")
         for row, (name, widget) in enumerate((("Padrão dos códigos", self.padrao), ("Padrão dos preços", self.padrao_preco),
-                                               ("Páginas", self.paginas), ("Faixa vertical", self.faixa_y))):
+                                               ("Páginas do PDF de preços", self.paginas), ("Faixa vertical no PDF de preços", self.faixa_y),
+                                               ("Tipologia no Excel (opcional)", self.col_tipo),
+                                               ("Bloco ou torre no Excel (opcional)", self.col_bloco))):
             opcoes.attach(rotulo(name), 0, row, 1, 1)
             widget.set_hexpand(True)
             opcoes.attach(widget, 1, row, 1, 1)
-        opcoes.attach(self.agrupar, 1, 4, 1, 1)
+        opcoes.attach(self.agrupar, 1, 6, 1, 1)
         avancado.add(opcoes)
         self.config.pack_start(botao("Comparar unidades", self.conferir, "suggested-action"), False, False, 0)
         self.status = rotulo("", "dim-label")
         self.config.pack_start(self.status, False, False, 0)
         self.montar_conferencia()
-        for widget in (self.aba, self.col_unidade, self.col_preco, self.inicial, self.final, self.faixa_unidade,
+        for widget in (self.aba, self.col_unidade, self.col_preco, self.col_status, self.col_pavimento,
+                       self.col_tipo, self.col_bloco, self.inicial, self.final, self.faixa_unidade,
                        self.faixa_preco, self.padrao, self.padrao_preco, self.paginas, self.faixa_y):
             widget.connect("changed", self.invalidar)
         self.agrupar.connect("toggled", self.invalidar)
@@ -236,13 +249,12 @@ class JanelaPrecos(Gtk.Window):
         self.tabs.append_page(box, Gtk.Label(label="2. Conferência e exportação"))
         self.resumo = rotulo("")
         box.pack_start(self.resumo, False, False, 0)
-        self.store = Gtk.ListStore(str, str, str, str, str)
+        self.store = Gtk.ListStore(str, str, str, str, str, str, str)
         tree = Gtk.TreeView(model=self.store)
-        for i, title in enumerate(("Unidade", "Preço no Excel", "Preço no PDF", "Página", "Ação")):
+        for i, title in enumerate(("Unidade", "Pavimento", "Preço anterior", "Preço final", "Status anterior", "Status final", "Origem do status")):
             col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
             col.set_resizable(True)
-            col.set_expand(i in (1, 2, 4))
-            # A ordem natural do Excel mantém unidades e andares agrupados.
+            col.set_expand(i in (2, 3, 4, 5, 6))
             tree.append_column(col)
         sc = Gtk.ScrolledWindow()
         sc.add(tree)
@@ -260,6 +272,13 @@ class JanelaPrecos(Gtk.Window):
                               buttons=Gtk.ButtonsType.OK, text=texto)
         d.run()
         d.destroy()
+
+    def escolher_disponibilidade(self, _):
+        path = arquivo(self, "Escolher o mapa de disponibilidade", "pdf")
+        if path:
+            self.pdf_status = path
+            self.status_nome.set_text(path.name)
+            self.invalidar()
 
     def escolher_pdf(self, _):
         path = arquivo(self, "Escolher tabela de vendas", "pdf")
@@ -292,17 +311,33 @@ class JanelaPrecos(Gtk.Window):
     def listar_colunas(self, *_):
         sheet = self.aba.get_active_id()
         headers = self.catalogo.get(sheet, [])
-        for combo, key in ((self.col_unidade, "coluna_unidade"), (self.col_preco, "coluna_preco")):
+        campos = (
+            (self.col_unidade, "coluna_unidade", ("unidade", "apartamento", "código"), False),
+            (self.col_preco, "coluna_preco", ("valor de venda", "valor total", "preço", "vtn"), False),
+            (self.col_status, "coluna_status", ("status", "disponibilidade", "situação"), False),
+            (self.col_pavimento, "coluna_pavimento", ("andar", "pavimento"), False),
+            (self.col_tipo, "coluna_tipo", ("tipologia", "tipo"), True),
+            (self.col_bloco, "coluna_bloco", ("bloco", "torre"), True),
+        )
+        for combo, key, alvos, opcional in campos:
             combo.remove_all()
+            if opcional:
+                combo.append("-", "Nenhuma")
+                combo.set_active_id("-")
+            exato = None
+            parcial = None
             for i, name in enumerate(headers, 1):
                 letra = get_column_letter(i)
                 combo.append(letra, f"{letra}  ·  {name or '(sem título)'}")
-                nome = str(name or "").casefold()
-                alvos = ("unidade", "apartamento", "código") if key == "coluna_unidade" else ("valor de venda", "valor total", "preço", "vtn")
-                if any(x in nome for x in alvos):
-                    combo.set_active_id(letra)
-            if self.perfil["excel"].get("aba") == sheet:
-                combo.set_active_id(self.perfil["excel"].get(key, ""))
+                nome = str(name or "").strip().casefold()
+                if nome in alvos and exato is None:
+                    exato = letra
+                elif any(x in nome for x in alvos) and parcial is None:
+                    parcial = letra
+            configurado = self.perfil["excel"].get(key) if self.perfil["excel"].get("aba") == sheet else None
+            selecionado = configurado or exato or parcial
+            if selecionado:
+                combo.set_active_id(selecionado)
 
     def marcar(self, modo, widget):
         if not self.pdf:
@@ -358,9 +393,16 @@ class JanelaPrecos(Gtk.Window):
                 raise ValueError("Informe duas coordenadas em ordem crescente, separadas por vírgula.")
             return limites
 
-        unit, price = self.col_unidade.get_active_id(), self.col_preco.get_active_id()
-        if not self.aba.get_active_id() or not unit or not price or unit == price:
-            raise ValueError("Selecione a aba e duas colunas diferentes no Excel.")
+        campos = (("unidade", self.col_unidade), ("preco", self.col_preco),
+                  ("status", self.col_status), ("pavimento", self.col_pavimento),
+                  ("tipo", self.col_tipo), ("bloco", self.col_bloco))
+        colunas = {nome: combo.get_active_id() for nome, combo in campos}
+        obrigatorias = ("unidade", "preco", "status", "pavimento")
+        if not self.aba.get_active_id() or not all(colunas[key] for key in obrigatorias):
+            raise ValueError("Selecione a aba e as colunas de unidade, preço, status e pavimento.")
+        usadas = [col for col in colunas.values() if col not in (None, "-")]
+        if len(set(usadas)) != len(usadas):
+            raise ValueError("Selecione uma coluna diferente para cada campo.")
         padrao = self.padrao.get_text()
         if not padrao.strip():
             raise ValueError("Informe o padrão dos códigos de unidade.")
@@ -371,8 +413,10 @@ class JanelaPrecos(Gtk.Window):
             pdf["linhas_y"] = faixa(self.faixa_y)
         else:
             pdf.pop("linhas_y", None)
-        excel = self.perfil["excel"] | {"aba": self.aba.get_active_id(), "coluna_unidade": unit, "coluna_preco": price,
-                                         "linha_inicial": self.inicial.get_value_as_int()}
+        excel = self.perfil["excel"] | {"aba": self.aba.get_active_id(),
+                                       "linha_inicial": self.inicial.get_value_as_int()}
+        for nome, col in colunas.items():
+            excel["coluna_" + nome] = col if col not in (None, "-") else None
         excel.pop("linha_final", None)
         if self.final.get_text().strip():
             excel["linha_final"] = int(self.final.get_text())
@@ -399,13 +443,15 @@ class JanelaPrecos(Gtk.Window):
 
     def conferir(self, _):
         try:
-            if not self.pdf or not self.xlsx:
-                raise ValueError("Escolha o PDF de vendas e a planilha de unidades.")
+            if not self.pdf or not self.pdf_status or not self.xlsx:
+                raise ValueError("Escolha o PDF de disponibilidade, o Excel atual e o PDF de preços.")
+            if self.pdf.resolve() == self.pdf_status.resolve():
+                raise ValueError("Escolha arquivos distintos para disponibilidade e preços.")
             config = self.config_atual()
         except (ValueError, re.error) as exc:
             self.msg(str(exc))
             return
-        pdf, xlsx = self.pdf, self.xlsx
+        pdf, xlsx, mapa = self.pdf, self.xlsx, self.pdf_status
         self.invalidar()
         self.set_sensitive(False)
         self.status.set_text("Comparando unidades…")
@@ -413,9 +459,9 @@ class JanelaPrecos(Gtk.Window):
         def processar():
             try:
                 prices = dados_pdf(pdf, config)
-                workbook = carregar_planilha(xlsx)
-                changes, common, only = comparar(workbook[config["excel"]["aba"]], config, prices)
-                GLib.idle_add(self.mostrar, (workbook, changes, common, only), None)
+                unidades = mapa_disponibilidade(mapa)
+                resultado = conferir(xlsx.read_bytes(), config, prices, unidades)
+                GLib.idle_add(self.mostrar, resultado, None)
             except Exception as exc:
                 GLib.idle_add(self.mostrar, None, str(exc))
 
@@ -430,18 +476,23 @@ class JanelaPrecos(Gtk.Window):
             self.msg(erro)
             return False
         self.resultado = resultado
-        _, changes, common, only = resultado
-        remover = sum(n is None and cell.value not in (None, "") for _, cell, n, _ in changes)
-        resumo = (f"{len(common)} em comum · {len(changes)-len(common)} ausentes do PDF · "
-                  f"{remover} preços antigos serão removidos.")
-        if only:
-            resumo += f"  {len(only)} só no PDF: {', '.join(only[:12])}"
-            if len(only) > 12:
-                resumo += "…"
+        linhas = resultado.linhas
+        precos = sum(r.preco is not None for r in linhas)
+        status = sum(r.status is not None for r in linhas)
+        garden = sum(r.garden for r in linhas)
+        remover = sum(r.preco is None and r.preco_anterior not in (None, "") for r in linhas)
+        resumo = (f"{len(linhas)} unidades · {precos} preços do PDF · {status} status do mapa · "
+                  f"{garden} Gardens no pavimento 0.\n"
+                  f"{remover} preços serão limpos. {len(linhas)-status} status anteriores foram mantidos por ausência no mapa.")
+        if resultado.precos_extras or resultado.status_extras:
+            resumo += (f"\nFora da planilha: {len(resultado.precos_extras)} no PDF de preços, "
+                       f"{len(resultado.status_extras)} no mapa.")
         self.resumo.set_text(resumo)
-        for unit, cell, new, page in changes:
-            acao = "Atualizar" if new is not None else "Limpar preço" if cell.value not in (None, "") else "Manter vazio"
-            self.store.append([unit, brl(cell.value), brl(new), str(page or "—"), acao])
+        for r in linhas:
+            origem = f"Pág. {r.pagina_status} · {r.criterio}" if r.status else "Ausente do mapa"
+            self.store.append([r.unidade, "0 · Garden" if r.garden else str(r.pavimento or "—"),
+                               brl(r.preco_anterior), brl(r.preco), str(r.status_anterior or "—"),
+                               str(r.status or r.status_anterior or "—"), origem])
         self.exportar_btn.set_sensitive(True)
         self.csv_btn.set_sensitive(True)
         self.tabs.set_current_page(1)
@@ -452,7 +503,7 @@ class JanelaPrecos(Gtk.Window):
             path = arquivo(self, "Salvar conferência", "csv", True, "conferencia_precos.csv")
             if path:
                 try:
-                    auditoria(path, self.resultado[1])
+                    auditoria(path, self.resultado)
                     self.msg(f"Conferência salva em\n{path}", False)
                 except (OSError, ValueError) as exc:
                     self.msg(str(exc))
@@ -460,11 +511,11 @@ class JanelaPrecos(Gtk.Window):
     def exportar(self, _):
         if not self.resultado:
             return
-        path = arquivo(self, "Salvar uma cópia atualizada", "xlsx", True, self.xlsx.stem + " - preços atualizados.xlsx")
+        path = arquivo(self, "Salvar uma cópia atualizada", "xlsx", True, self.xlsx.stem + " - atualizado.xlsx")
         if not path:
             return
         try:
-            salvar_copia(*self.resultado[:2], path)
+            salvar_copia(self.resultado, path)
             self.msg(f"Planilha salva em\n{path}", False)
         except Exception as exc:
             self.msg(str(exc))

@@ -80,7 +80,7 @@ except Exception as e:  # noqa: BLE001 — dependências do motor ausentes, por 
           "erro.log dentro da pasta do aplicativo.", file=sys.stderr)
     sys.exit(1)
 
-VERSAO = "1.15"
+VERSAO = "1.16"
 CHECAGEM_CADA_SEG = 6 * 60 * 60   # verificação de atualizações a cada 6 h
 RESP_REINICIAR = 1
 
@@ -138,8 +138,8 @@ class Janela(Gtk.Window):
         self.btn_add.connect("clicked", self._on_adicionar)
         hb.pack_start(self.btn_add)
 
-        self.btn_precos = Gtk.Button(label="Atualizar preços")
-        self.btn_precos.set_tooltip_text("Cruzar uma tabela de vendas PDF com o Excel de unidades")
+        self.btn_precos = Gtk.Button(label="Atualizar empreendimento")
+        self.btn_precos.set_tooltip_text("Cruzar os PDFs de disponibilidade e preços com o Excel atual")
         self.btn_precos.connect("clicked", self._abrir_precos)
         hb.pack_start(self.btn_precos)
 
@@ -796,7 +796,7 @@ def main():
     args = [a for a in sys.argv[1:] if a.lower().endswith(".pdf")]
     if args:
         j._adicionar_caminhos(args)
-    if "--precos" in sys.argv[1:]:
+    if {"--precos", "--atualizar"} & set(sys.argv[1:]):
         j._abrir_precos()
     Gtk.main()
 

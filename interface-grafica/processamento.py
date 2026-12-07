@@ -41,6 +41,14 @@ def _nome_base(caminho_pdf: str) -> str:
     return re.sub(r"\.pdf$", "", os.path.basename(caminho_pdf), flags=re.I)
 
 
+def extrair_mapa(pdf):
+    """Usa os mesmos critérios de disponibilidade nas duas telas do aplicativo."""
+    cfg = eng.carregar_config(None)
+    cfg.limiar_de = 45.0
+    cfg.limiar_matiz = 25.0
+    return eng.extrair(os.fspath(pdf), cfg), cfg
+
+
 def processar_pdf(caminho_pdf, pasta_saida=None, gerar_csv=True, nome_saida=None):
     """Extrai UM PDF e grava o .xlsx (e opcionalmente o .csv).
 
@@ -54,10 +62,7 @@ def processar_pdf(caminho_pdf, pasta_saida=None, gerar_csv=True, nome_saida=None
     os.makedirs(pasta, exist_ok=True)
     xlsx = os.path.join(pasta, nome_saida or f"Disponibilidade_{base}.xlsx")
 
-    cfg = eng.carregar_config(None)
-    cfg.limiar_de = 45.0      # mesmos padrões do modo terminal (main())
-    cfg.limiar_matiz = 25.0
-    unidades, legenda, outras, metodos, avisos = eng.extrair(pdf_abs, cfg)
+    (unidades, legenda, outras, metodos, avisos), cfg = extrair_mapa(pdf_abs)
 
     metodo_leg = "; ".join(sorted({m[0] for m in metodos}))
     metodo_pav = "; ".join(sorted({m[1] for m in metodos}))

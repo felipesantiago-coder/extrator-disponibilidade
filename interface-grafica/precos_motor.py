@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Atualiza preços de uma planilha a partir de uma tabela em PDF textual."""
+"""Atualiza preços e disponibilidade no modelo XLSX de cada empreendimento."""
 import csv
+from copy import copy
+from dataclasses import dataclass
+from io import BytesIO
 import re
 import unicodedata
 from decimal import Decimal
@@ -8,12 +11,18 @@ from pathlib import Path
 
 import fitz
 from openpyxl import load_workbook
+from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import column_index_from_string
+
+from processamento import eng, extrair_mapa
 
 
 def chave(value):
     text = unicodedata.normalize("NFKC", str(value)).strip().upper()
     text = " ".join(text.split())
+    garden = re.fullmatch(r"(?:G|GARDE[NM])[- ]*(\d+)|(\d+)[- ]+GARDE[NM]", text)
+    if garden:
+        return "G" + str(int(garden[1] or garden[2]))
     return str(int(text)) if text.isascii() and text.isdigit() else text
 
 
@@ -78,6 +87,8 @@ def dados_pdf(path, profile):
                 index = candidates[0]
                 used.add(index)
                 key = chave(unit)
+                if config.get("bloco"):
+                    key = chave_bloco(config["bloco"]) + "-" + key
                 if key in prices:
                     raise ValueError(f"Unidade repetida no PDF: {unit}. Use um identificador único.")
                 prices[key] = dinheiro(amounts[index][0]), number
@@ -86,60 +97,218 @@ def dados_pdf(path, profile):
     return prices
 
 
-def comparar(sheet, profile, prices):
-    xl = profile["excel"]
-    unit_col = column_index_from_string(xl["coluna_unidade"])
-    value_col = column_index_from_string(xl["coluna_preco"])
+
+def chave_bloco(value):
+    return re.sub(r"^(?:BLOCO|TORRE)\s+", "", chave(value))
+
+
+def eh_garden(value):
+    return bool(re.search(r"\bGARDE[NM]S?\b", str(value or ""), re.I))
+
+
+def codigo_garden(unit):
+    return bool(re.fullmatch(r"G[- ]?\d+", unit))
+
+
+def mapa_disponibilidade(pdf):
+    (unidades, _, _, _, _), _ = extrair_mapa(pdf)
+    if not unidades:
+        raise ValueError("O Extrator não encontrou unidades no PDF de disponibilidade. Use um mapa vetorial compatível.")
+    return unidades
+
+
+@dataclass
+class Linha:
+    origem: int
+    destino: int
+    unidade: str
+    preco_anterior: object
+    preco: Decimal | None
+    pagina_preco: int | None
+    status_anterior: object
+    status: str | None
+    pagina_status: int | None
+    criterio: str
+    garden: bool
+    pavimento: object = None
+
+    @property
+    def acao_preco(self):
+        if self.preco is not None:
+            return "Valor do PDF"
+        return "Limpar preço" if self.preco_anterior not in ("", None) else "Manter vazio"
+
+
+@dataclass
+class Conferencia:
+    origem_xlsx: bytes
+    config: dict
+    linhas: list[Linha]
+    precos_extras: list[str]
+    status_extras: list[str]
+
+
+def colunas(config):
+    nomes = ("unidade", "preco", "status", "pavimento", "tipo", "bloco")
+    cols = {name: column_index_from_string(config["coluna_" + name])
+            for name in nomes if config.get("coluna_" + name)}
+    if not {"unidade", "preco", "status", "pavimento"} <= cols.keys():
+        raise ValueError("Selecione as colunas de unidade, preço, status e pavimento no Excel.")
+    if len(set(cols.values())) != len(cols):
+        raise ValueError("Cada campo deve apontar para uma coluna diferente.")
+    return cols
+
+
+def localizar(index, aliases, bloco, descricao):
+    if bloco:
+        # Prioriza a chave do bloco. Aceita código isolado apenas se o PDF
+        # de origem realmente o publicou sem bloco.
+        qualified = [f"{bloco}-{alias}" for alias in aliases]
+        hits = [key for key in qualified if key in index]
+        if not hits:
+            hits = [key for key in aliases if key in index]
+    else:
+        hits = [key for key in index
+                if key in aliases or any(key.endswith("-" + alias) for alias in aliases)]
+    if len(hits) > 1:
+        raise ValueError(f"{descricao}: código ambíguo. Confira a coluna Bloco e os identificadores do PDF.")
+    return hits[0] if hits else None
+
+
+def conferir(origem_xlsx, config, precos, disponibilidade):
+    workbook = load_workbook(BytesIO(origem_xlsx))
+    try:
+        sheet = workbook[config["excel"]["aba"]]
+        return _conferir_aba(origem_xlsx, sheet, config, precos, disponibilidade)
+    finally:
+        workbook.close()
+
+
+def _conferir_aba(origem_xlsx, sheet, config, precos, disponibilidade):
+    xl = config["excel"]
+    cols = colunas(xl)
     first = int(xl["linha_inicial"])
     last = int(xl.get("linha_final") or sheet.max_row)
-    if unit_col == value_col or not 2 <= first <= last <= sheet.max_row:
+    if not 2 <= first <= last <= sheet.max_row or max(cols.values()) > sheet.max_column:
         raise ValueError("Confira as colunas e as linhas de dados da planilha.")
-    pattern = re.compile(xl.get("padrao_unidade", profile.get("padrao_unidade", r"\d{3,4}")), re.I)
-    seen = set()
-    changes = []
-    for row in range(first, last+1):
-        raw = sheet.cell(row, unit_col).value
+    status = {}
+    for unit in disponibilidade:
+        code = chave(unit.numero)
+        block = chave_bloco(unit.bloco) if unit.bloco else ""
+        key = f"{block}-{code}" if block else code
+        if key in status:
+            raise ValueError(f"Unidade repetida no PDF de disponibilidade: {key}.")
+        if unit.status not in eng.STATUS_PADRAO:
+            raise ValueError(f"Status não reconhecido para {key}.")
+        status[key] = unit
+
+    pattern = re.compile(xl.get("padrao_unidade", config.get("padrao_unidade", r"\d{3,4}")), re.I)
+    linhas = []
+    seen, used_prices, used_status = set(), set(), set()
+    for row in range(first, last + 1):
+        raw = sheet.cell(row, cols["unidade"]).value
         if raw is None or not str(raw).strip():
             continue
-        if not pattern.fullmatch(str(raw).strip()):
-            raise ValueError(f"Unidade inválida na linha {row}: {raw}. Ajuste o intervalo ou o padrão.")
-        unit = chave(raw)
-        if unit in seen:
-            raise ValueError(f"Unidade repetida na planilha: {unit}. Use um identificador único.")
-        seen.add(unit)
-        cell = sheet.cell(row, value_col)
-        if cell.data_type == "f":
-            raise ValueError(f"A célula de preço {cell.coordinate} contém uma fórmula.")
-        new, page = prices.get(unit, (None, None))
-        changes.append((unit, cell, new, page))
-    common = seen & prices.keys()
-    if not common:
-        raise ValueError("Nenhuma unidade em comum. Confira o empreendimento e as colunas.")
-    return changes, common, sorted(prices.keys() - seen)
+        code = chave(raw)
+        if not pattern.fullmatch(str(raw).strip()) and not codigo_garden(code):
+            raise ValueError(f"Unidade inválida na linha {row}: {raw}. Confira o intervalo e o padrão.")
+        bloco_excel = sheet.cell(row, cols["bloco"]).value if "bloco" in cols else None
+        bloco = chave_bloco(bloco_excel) if bloco_excel else ""
+        display = f"{bloco}-{code}" if bloco else code
+        if display in seen:
+            raise ValueError(f"Unidade repetida no Excel: {display}. Identifique também o bloco.")
+        seen.add(display)
+        tipo = sheet.cell(row, cols["tipo"]).value if "tipo" in cols else None
+        pavimento = sheet.cell(row, cols["pavimento"]).value
+        garden = codigo_garden(code) or eh_garden(tipo) or eh_garden(pavimento)
+        aliases = {code}
+        if codigo_garden(code):
+            aliases.add(chave(re.sub(r"\D", "", code)))
+        if code.isdigit():
+            garden_key = localizar(status, {"G" + code}, bloco, display)
+            if garden or (garden_key and not localizar(status, {code}, bloco, display)):
+                aliases.add("G" + code)
+        status_key = localizar(status, aliases, bloco, display)
+        match = status.get(status_key)
+        garden = garden or bool(match and (codigo_garden(chave(match.numero)) or eh_garden(match.obs)))
+        price_key = localizar(precos, aliases, bloco, display)
+        if (status_key and status_key in used_status) or (price_key and price_key in used_prices):
+            raise ValueError(f"Mais de uma linha do Excel corresponde ao mesmo registro do PDF: {display}.")
+        if status_key:
+            used_status.add(status_key)
+        if price_key:
+            used_prices.add(price_key)
+        price, page = precos.get(price_key, (None, None))
+        old_price = sheet.cell(row, cols["preco"])
+        old_status = sheet.cell(row, cols["status"])
+        if old_price.data_type == "f" or (match and old_status.data_type == "f"):
+            raise ValueError(f"A unidade {display} tem uma fórmula na célula de preço ou status a atualizar.")
+        if garden and sheet.cell(row, cols["pavimento"]).data_type == "f":
+            raise ValueError(f"O pavimento da Garden {display} é calculado por fórmula. Selecione uma coluna de pavimento editável.")
+        linhas.append(Linha(row, row, display, old_price.value, price, page, old_status.value,
+                            match.status if match else None, match.pagina if match else None,
+                            match.origem_status if match else "", garden, pavimento))
+    if not used_prices or not used_status:
+        raise ValueError("É necessário encontrar unidades do Excel em ambos os PDFs. Confira os arquivos e os códigos.")
+
+    # Mantém a sequência interna de cada grupo. Pavimentos zero e subsolos
+    # já no início permanecem à frente das unidades Garden.
+    demais = [linha for linha in linhas if not linha.garden]
+    pos = 0
+    for linha in demais:
+        if not pavimento_nao_superior(linha.pavimento):
+            break
+        pos += 1
+    gardens = [linha for linha in linhas if linha.garden]
+    ordenadas = demais[:pos] + gardens + demais[pos:]
+    for destino, linha in zip((item.origem for item in linhas), ordenadas):
+        linha.destino = destino
+    validar_movimentos(sheet, ordenadas)
+    return Conferencia(origem_xlsx, xl, ordenadas, sorted(precos.keys() - used_prices),
+                       sorted(status.keys() - used_status))
 
 
-def novo(path):
+def pavimento_nao_superior(value):
+    if value is None:
+        return False
+    text = eng.normaliza(str(value))
+    if re.search(r"TERREO|PILOTIS|SUBSOLO", text):
+        return True
+    return bool(re.fullmatch(r"(?:PAVIMENTO\s+)?(?:0(?:\.0+)?|-\d+)(?:\s+PAVIMENTO)?", text))
+
+
+def validar_movimentos(sheet, linhas):
+    alteradas = {line.origem for line in linhas if line.origem != line.destino}
+    if not alteradas:
+        return
+    if any(any(merge.min_row <= row <= merge.max_row for row in alteradas) for merge in sheet.merged_cells.ranges):
+        raise ValueError("Há células mescladas nas linhas que precisam ser reordenadas para posicionar as Gardens.")
+    for linha in linhas:
+        if linha.origem != linha.destino:
+            for cell in sheet[linha.origem]:
+                if cell.data_type == "f" and not isinstance(cell.value, str):
+                    raise ValueError(f"A fórmula especial de {cell.coordinate} impede a reordenação dessa linha.")
+
+
+def novo(path, extensao):
     path = Path(path)
-    if path.suffix.lower() not in {".xlsx", ".csv"}:
-        raise ValueError(f"Extensão inválida: {path}")
+    if path.suffix.lower() != extensao:
+        raise ValueError(f"Use a extensão {extensao}.")
     if path.exists():
         raise ValueError(f"O arquivo já existe: {path}")
     return path
 
 
-def auditoria(path, changes):
-    path = novo(path)
-    if path.suffix.lower() != ".csv":
-        raise ValueError("O relatório deve usar a extensão .csv.")
-    with path.open("x", encoding="utf-8-sig", newline="") as stream:
+def auditoria(path, resultado):
+    with novo(path, ".csv").open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream, delimiter=";")
-        writer.writerow(["Unidade", "Linha Excel", "Preço anterior", "Preço do PDF", "Página PDF", "Ação"])
-        for unit, cell, new, page in changes:
-            old = cell.value
-            old_text = str(old).replace(".", ",") if isinstance(old, (int, float)) else old
-            new_text = str(new).replace(".", ",") if new is not None else None
-            action = "Usar preço do PDF" if new is not None else "Limpar preço" if old not in (None, "") else "Manter vazio"
-            writer.writerow([unit, cell.row, old_text, new_text, page, action])
+        writer.writerow(["Unidade", "Linha anterior", "Linha final", "Preço anterior", "Preço do PDF", "Página preço",
+                         "Ação preço", "Status anterior", "Status final", "Página disponibilidade", "Critério", "Garden"])
+        for r in resultado.linhas:
+            writer.writerow([r.unidade, r.origem, r.destino, str(r.preco_anterior if r.preco_anterior is not None else "").replace(".", ","),
+                             str(r.preco).replace(".", ",") if r.preco is not None else "", r.pagina_preco,
+                             r.acao_preco, r.status_anterior, r.status or r.status_anterior, r.pagina_status,
+                             r.criterio or "Sem registro no mapa: status anterior preservado", "Sim" if r.garden else ""])
 
 
 def carregar_planilha(path):
@@ -148,20 +317,52 @@ def carregar_planilha(path):
     return load_workbook(path)
 
 
-def salvar_copia(workbook, changes, path):
-    output = novo(path)
-    if output.suffix.lower() != ".xlsx":
-        raise ValueError("A saída deve ser .xlsx.")
-    anteriores = [(cell, cell.value) for _, cell, _, _ in changes]
-    with output.open("xb") as stream:
-        try:
-            for _, cell, price, _ in changes:
-                cell.value = price
-            workbook.save(stream)
-        except Exception:
-            stream.close()
-            output.unlink()
-            raise
-        finally:
-            for cell, valor in anteriores:
-                cell.value = valor
+def reordenar_linhas(sheet, linhas):
+    movidas = [r for r in linhas if r.origem != r.destino]
+    snapshots = {}
+    dimensoes = {}
+    for linha in movidas:
+        snapshots[linha.origem] = [(
+            c.value, c.data_type, copy(c._style), copy(c.hyperlink), copy(c.comment), c.coordinate
+        ) for c in sheet[linha.origem]]
+        dimensoes[linha.origem] = copy(sheet.row_dimensions.get(linha.origem))
+    for linha in movidas:
+        for col, (value, tipo, style, link, comment, origem) in enumerate(snapshots[linha.origem], 1):
+            cell = sheet.cell(linha.destino, col)
+            cell.hyperlink = link
+            if tipo == "f":
+                value = Translator(value, origin=origem).translate_formula(cell.coordinate)
+            cell.value = value
+            cell.data_type = tipo
+            cell._style = style
+            cell.comment = comment
+        dim = dimensoes[linha.origem]
+        if dim is None:
+            sheet.row_dimensions.pop(linha.destino, None)
+        else:
+            dim.index = linha.destino
+            sheet.row_dimensions[linha.destino] = dim
+
+
+def salvar_copia(resultado, path):
+    output = novo(path, ".xlsx")
+    workbook = load_workbook(BytesIO(resultado.origem_xlsx))
+    try:
+        sheet = workbook[resultado.config["aba"]]
+        cols = colunas(resultado.config)
+        reordenar_linhas(sheet, resultado.linhas)
+        for r in resultado.linhas:
+            sheet.cell(r.destino, cols["preco"]).value = r.preco
+            if r.status is not None:
+                sheet.cell(r.destino, cols["status"]).value = r.status
+            if r.garden:
+                sheet.cell(r.destino, cols["pavimento"]).value = 0
+        with output.open("xb") as stream:
+            try:
+                workbook.save(stream)
+            except Exception:
+                stream.close()
+                output.unlink()
+                raise
+    finally:
+        workbook.close()
