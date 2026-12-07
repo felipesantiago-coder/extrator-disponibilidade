@@ -10,7 +10,7 @@ set -e
 
 APP_ID="extrator-disponibilidade"
 APP_NOME="Extrator de Disponibilidade"
-VERSAO="1.16"
+VERSAO="1.17"
 DIR_INST="$HOME/.local/share/$APP_ID"
 DIR_APP="$HOME/.local/share/applications"
 DIR_ICONES="$HOME/.local/share/icons/hicolor"
@@ -89,7 +89,7 @@ if [ ! -f "$MOTOR_ORIG/extrator_disponibilidade.py" ]; then
   MOTOR_ORIG="$DIR_ORIG/.."
 fi
 cp -f "$MOTOR_ORIG/extrator_disponibilidade.py" "$DIR_INST/"
-cp -f "$DIR_ORIG/precos_motor.py" "$DIR_ORIG/precos_gui.py" "$DIR_ORIG/precos_moment.json" "$DIR_INST/"
+cp -f "$DIR_ORIG/precos_motor.py" "$DIR_ORIG/precos_gui.py" "$DIR_ORIG/precos_moment.json" "$DIR_ORIG/precos_automatico.py" "$DIR_INST/"
 cp -f "$DIR_ORIG/processamento.py"            "$DIR_INST/"
 cp -f "$DIR_ORIG/extrator_gui.py"             "$DIR_INST/"
 cp -f "$DIR_ORIG/atualizador.py"              "$DIR_INST/"

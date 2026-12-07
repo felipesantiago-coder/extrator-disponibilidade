@@ -51,6 +51,7 @@ AGENTE = "extrator-disponibilidade-atualizador"
 
 MAPA_ARQUIVOS = {
     "extrator_disponibilidade.py": "extrator_disponibilidade.py",
+    "interface-grafica/precos_automatico.py": "precos_automatico.py",
     "interface-grafica/precos_motor.py": "precos_motor.py",
     "interface-grafica/precos_gui.py": "precos_gui.py",
     "interface-grafica/precos_moment.json": "precos_moment.json",

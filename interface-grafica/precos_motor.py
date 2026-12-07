@@ -15,6 +15,7 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import column_index_from_string
 
 from processamento import eng, extrair_mapa
+from precos_automatico import ler_automatico
 
 
 def chave(value):
@@ -23,11 +24,64 @@ def chave(value):
     garden = re.fullmatch(r"(?:G|GARDE[NM])[- ]*(\d+)|(\d+)[- ]+GARDE[NM]", text)
     if garden:
         return "G" + str(int(garden[1] or garden[2]))
+    tipo = re.fullmatch(r"(LOJA|VAGA)[ -]*(\d+)", text)
+    if tipo:
+        # LOJA 01 e LOJA 1 representam o mesmo cadastro.
+        return tipo[1] + " " + str(int(tipo[2]))
+    unidade = re.fullmatch(r"(?:APTO|UH|DUPLEX)\s*[- ]?\s*(\d+)", text)
+    if unidade:
+        return str(int(unidade[1]))
     return str(int(text)) if text.isascii() and text.isdigit() else text
 
 
 def dinheiro(text):
     return Decimal(text.removeprefix("R$").strip().replace(".", "").replace(",", ".")).quantize(Decimal(".01"))
+
+
+def ler_precos(path, perfil, csv_revisado=None):
+    """Devolve preços com página de origem e avisos para a conferência."""
+    if csv_revisado:
+        return importar_precos_revisados(path, csv_revisado), ["Preços transcritos de um CSV revisado pelo usuário."]
+    if perfil.get("modo_preco") != "automatico":
+        return dados_pdf(path, perfil), []
+    leitura = ler_automatico(path, perfil.get("paginas"))
+    prices = {}
+    for unit, bloco, valor, pagina in leitura.registros:
+        key = chave(unit)
+        if bloco:
+            key = chave_bloco(bloco) + "-" + key
+        if key in prices:
+            raise ValueError(f"Unidade de preço repetida: {key}. Confira a tabela, os blocos ou use o modo manual.")
+        prices[key] = dinheiro(valor), pagina
+    if not prices:
+        avisos = "\n".join(leitura.alertas[:5])
+        raise ValueError("Nenhum preço pôde ser associado. Use Marcar colunas ou, se a tabela não tiver texto selecionável, importe um CSV revisado.\n" + avisos)
+    return prices, leitura.alertas
+
+
+def importar_precos_revisados(pdf, path):
+    prices = {}
+    with fitz.open(pdf) as doc, Path(path).open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, delimiter=";")
+        if not {"unidade", "preco", "pagina"} <= set(reader.fieldnames or []):
+            raise ValueError("O CSV precisa das colunas unidade;preco;pagina. A coluna bloco é opcional.")
+        for line, row in enumerate(reader, start=2):
+            unit = (row.get("unidade") or "").strip()
+            raw = (row.get("preco") or "").strip().removeprefix("R$").strip()
+            page = (row.get("pagina") or "").strip()
+            if (not unit or not re.fullmatch(r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?", raw)
+                    or not page.isascii() or not page.isdigit() or not 1 <= int(page) <= len(doc)):
+                raise ValueError(f"Confira a unidade, preço em reais e página do PDF na linha {line} do CSV.")
+            key = chave(unit)
+            block = (row.get("bloco") or "").strip()
+            if block:
+                key = chave_bloco(block) + "-" + key
+            if key in prices:
+                raise ValueError(f"Unidade repetida na linha {line} do CSV: {key}.")
+            prices[key] = dinheiro(raw), int(page)
+    if not prices:
+        raise ValueError("O CSV de preços revisados está vazio.")
+    return prices
 
 
 def dados_pdf(path, profile):
@@ -133,10 +187,15 @@ class Linha:
     pavimento: object = None
 
     @property
-    def acao_preco(self):
+    def pode_limpar(self):
+        return self.preco is None and self.preco_anterior not in ("", None)
+
+    def acao_preco(self, limpar=False):
         if self.preco is not None:
             return "Valor do PDF"
-        return "Limpar preço" if self.preco_anterior not in ("", None) else "Manter vazio"
+        if not self.pode_limpar:
+            return "Manter vazio"
+        return "Limpar preço (confirmado)" if limpar else "Manter preço anterior"
 
 
 @dataclass
@@ -210,7 +269,7 @@ def _conferir_aba(origem_xlsx, sheet, config, precos, disponibilidade):
         if raw is None or not str(raw).strip():
             continue
         code = chave(raw)
-        if not pattern.fullmatch(str(raw).strip()) and not codigo_garden(code):
+        if not pattern.fullmatch(str(raw).strip()) and not codigo_garden(code) and not re.fullmatch(r"(?:LOJA|VAGA) \d+", code):
             raise ValueError(f"Unidade inválida na linha {row}: {raw}. Confira o intervalo e o padrão.")
         bloco_excel = sheet.cell(row, cols["bloco"]).value if "bloco" in cols else None
         bloco = chave_bloco(bloco_excel) if bloco_excel else ""
@@ -299,7 +358,8 @@ def novo(path, extensao):
     return path
 
 
-def auditoria(path, resultado):
+def auditoria(path, resultado, limpar=()):
+    limpar = validar_limpezas(resultado, limpar)
     with novo(path, ".csv").open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream, delimiter=";")
         writer.writerow(["Unidade", "Linha anterior", "Linha final", "Preço anterior", "Preço do PDF", "Página preço",
@@ -307,7 +367,7 @@ def auditoria(path, resultado):
         for r in resultado.linhas:
             writer.writerow([r.unidade, r.origem, r.destino, str(r.preco_anterior if r.preco_anterior is not None else "").replace(".", ","),
                              str(r.preco).replace(".", ",") if r.preco is not None else "", r.pagina_preco,
-                             r.acao_preco, r.status_anterior, r.status or r.status_anterior, r.pagina_status,
+                             r.acao_preco(r.unidade in limpar), r.status_anterior, r.status or r.status_anterior, r.pagina_status,
                              r.criterio or "Sem registro no mapa: status anterior preservado", "Sim" if r.garden else ""])
 
 
@@ -344,7 +404,15 @@ def reordenar_linhas(sheet, linhas):
             sheet.row_dimensions[linha.destino] = dim
 
 
-def salvar_copia(resultado, path):
+def validar_limpezas(resultado, limpar):
+    selecionadas = set(limpar)
+    if not selecionadas <= {r.unidade for r in resultado.linhas if r.pode_limpar}:
+        raise ValueError("A seleção inclui unidades que não podem ter o preço limpo.")
+    return selecionadas
+
+
+def salvar_copia(resultado, path, limpar=()):
+    limpar = validar_limpezas(resultado, limpar)
     output = novo(path, ".xlsx")
     workbook = load_workbook(BytesIO(resultado.origem_xlsx))
     try:
@@ -352,7 +420,8 @@ def salvar_copia(resultado, path):
         cols = colunas(resultado.config)
         reordenar_linhas(sheet, resultado.linhas)
         for r in resultado.linhas:
-            sheet.cell(r.destino, cols["preco"]).value = r.preco
+            if r.preco is not None or r.unidade in limpar:
+                sheet.cell(r.destino, cols["preco"]).value = r.preco
             if r.status is not None:
                 sheet.cell(r.destino, cols["status"]).value = r.status
             if r.garden:

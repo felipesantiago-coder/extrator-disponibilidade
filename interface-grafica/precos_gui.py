@@ -9,7 +9,7 @@ import fitz
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 from openpyxl.utils.cell import get_column_letter
 
-from precos_motor import (auditoria, carregar_planilha, conferir, dados_pdf,
+from precos_motor import (auditoria, carregar_planilha, conferir, ler_precos,
                            mapa_disponibilidade, salvar_copia)
 
 
@@ -154,6 +154,7 @@ class JanelaPrecos(Gtk.Window):
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         self.pdf = self.pdf_status = self.xlsx = self.resultado = None
         self.pagina = 1
+        self.csv_precos = None
         self.catalogo = {}
         self.fechada = False
         self.connect("destroy", lambda _: setattr(self, "fechada", True))
@@ -195,19 +196,32 @@ class JanelaPrecos(Gtk.Window):
         self.aba.connect("changed", self.listar_colunas)
         self.inicial = Gtk.SpinButton.new_with_range(2, 1048576, 1)
         self.final = Gtk.Entry(placeholder_text="Última linha usada")
+        self.modo = Gtk.ComboBoxText()
+        self.modo.append("automatico", "Detectar cabeçalhos automaticamente")
+        self.modo.append("manual", "Marcar colunas no PDF")
+        self.modo.append("csv", "Importar CSV de preços revisados")
+        self.modo.set_active_id("automatico")
         self.faixa_unidade = Gtk.Entry(placeholder_text="Ex.: 25, 55")
         self.faixa_preco = Gtk.Entry(placeholder_text="Ex.: 429, 493")
         campos = (("Aba do Excel", self.aba), ("Unidade no Excel", self.col_unidade),
                   ("Preço no Excel", self.col_preco), ("Status no Excel", self.col_status),
                   ("Pavimento no Excel", self.col_pavimento), ("Primeira linha de dados", self.inicial),
-                  ("Última linha de dados", self.final), ("Coluna de unidade no PDF de preços", self.faixa_unidade),
+                  ("Última linha de dados", self.final), ("Leitura dos preços", self.modo),
+                  ("Coluna de unidade no PDF de preços", self.faixa_unidade),
                   ("Coluna de valor total no PDF de preços", self.faixa_preco))
         for row, (name, widget) in enumerate(campos, start=3):
             grid.attach(rotulo(name), 0, row, 1, 1)
             widget.set_hexpand(True)
             grid.attach(widget, 1, row, 2, 1)
-        grid.attach(botao("Marcar no PDF…", lambda _: self.marcar("unidade", self.faixa_unidade)), 3, 10, 1, 1)
-        grid.attach(botao("Marcar no PDF…", lambda _: self.marcar("valor total", self.faixa_preco)), 3, 11, 1, 1)
+        self.marcar_unidade = botao("Marcar no PDF…", lambda _: self.marcar("unidade", self.faixa_unidade))
+        self.marcar_preco = botao("Marcar no PDF…", lambda _: self.marcar("valor total", self.faixa_preco))
+        grid.attach(self.marcar_unidade, 3, 11, 1, 1)
+        grid.attach(self.marcar_preco, 3, 12, 1, 1)
+        self.importar = botao("Escolher CSV revisado…", self.escolher_csv_precos)
+        self.csv_precos_nome = rotulo("Nenhum CSV selecionado")
+        grid.attach(self.importar, 0, 13, 1, 1)
+        grid.attach(self.csv_precos_nome, 1, 13, 3, 1)
+        self.modo.connect("changed", self.modo_alterado)
         avancado = Gtk.Expander(label="Opções para outros formatos")
         self.config.pack_start(avancado, False, False, 0)
         opcoes = Gtk.Grid(row_spacing=8, column_spacing=10, margin_top=8)
@@ -235,11 +249,28 @@ class JanelaPrecos(Gtk.Window):
             widget.connect("changed", self.invalidar)
         self.agrupar.connect("toggled", self.invalidar)
         self.show_all()
+        self.modo_alterado()
+
+    def escolher_csv_precos(self, _):
+        path = arquivo(self, "Escolher CSV com unidade, preço e página", "csv")
+        if path:
+            self.csv_precos = path
+            self.csv_precos_nome.set_text(path.name)
+            self.invalidar()
+
+    def modo_alterado(self, *_):
+        manual = self.modo.get_active_id() == "manual"
+        for widget in (self.faixa_unidade, self.faixa_preco, self.marcar_unidade, self.marcar_preco):
+            widget.set_sensitive(manual)
+        csv_modo = self.modo.get_active_id() == "csv"
+        self.importar.set_visible(csv_modo)
+        self.csv_precos_nome.set_visible(csv_modo)
         self.invalidar()
 
     def invalidar(self, *_):
         self.resultado = None
         self.store.clear()
+        self.alertas.set_text("")
         self.resumo.set_text("Compare os arquivos para ver a prévia.")
         self.exportar_btn.set_sensitive(False)
         self.csv_btn.set_sensitive(False)
@@ -248,14 +279,19 @@ class JanelaPrecos(Gtk.Window):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=18)
         self.tabs.append_page(box, Gtk.Label(label="2. Conferência e exportação"))
         self.resumo = rotulo("")
+        self.alertas = rotulo("", "dim-label")
         box.pack_start(self.resumo, False, False, 0)
-        self.store = Gtk.ListStore(str, str, str, str, str, str, str)
+        box.pack_start(self.alertas, False, False, 0)
+        self.store = Gtk.ListStore(str, str, str, str, str, str, str, bool, bool, str)
         tree = Gtk.TreeView(model=self.store)
         for i, title in enumerate(("Unidade", "Pavimento", "Preço anterior", "Preço final", "Status anterior", "Status final", "Origem do status")):
             col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
             col.set_resizable(True)
             col.set_expand(i in (2, 3, 4, 5, 6))
             tree.append_column(col)
+        alternar = Gtk.CellRendererToggle()
+        alternar.connect("toggled", self.alternar_limpeza)
+        tree.append_column(Gtk.TreeViewColumn("Limpar preço", alternar, active=7, activatable=8, visible=8))
         sc = Gtk.ScrolledWindow()
         sc.add(tree)
         box.pack_start(sc, True, True, 0)
@@ -356,14 +392,17 @@ class JanelaPrecos(Gtk.Window):
         try:
             perfil = json.loads(path.read_text(encoding="utf-8"))
             pdf, excel = perfil["pdf"], perfil["excel"]
-            unidade, preco = pdf["unidade_x"], pdf["preco_x"]
+            unidade, preco = pdf.get("unidade_x", []), pdf.get("preco_x", [])
             inicial = int(excel["linha_inicial"])
-            if len(unidade) != 2 or len(preco) != 2 or inicial < 2:
+            modo = perfil.get("modo_preco", "manual" if unidade and preco else "automatico")
+            if modo not in {"manual", "automatico", "csv"} or inicial < 2 or (
+                    modo == "manual" and (len(unidade) != 2 or len(preco) != 2)):
                 raise ValueError("Faixas ou linha inicial inválidas.")
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.msg(f"Não foi possível abrir o perfil. {exc}")
             return
         self.perfil = perfil
+        self.modo.set_active_id(modo)
         self.faixa_unidade.set_text(", ".join(map(str, unidade)))
         self.faixa_preco.set_text(", ".join(map(str, preco)))
         self.faixa_y.set_text(", ".join(map(str, pdf.get("linhas_y", []))))
@@ -407,8 +446,10 @@ class JanelaPrecos(Gtk.Window):
         if not padrao.strip():
             raise ValueError("Informe o padrão dos códigos de unidade.")
         re.compile(padrao)
-        pdf = self.perfil["pdf"] | {"unidade_x": faixa(self.faixa_unidade), "preco_x": faixa(self.faixa_preco),
-                                     "agrupar_palavras": self.agrupar.get_active()}
+        modo = self.modo.get_active_id()
+        pdf = self.perfil["pdf"] | {"agrupar_palavras": self.agrupar.get_active()}
+        if modo == "manual":
+            pdf |= {"unidade_x": faixa(self.faixa_unidade), "preco_x": faixa(self.faixa_preco)}
         if self.faixa_y.get_text().strip():
             pdf["linhas_y"] = faixa(self.faixa_y)
         else:
@@ -420,7 +461,7 @@ class JanelaPrecos(Gtk.Window):
         excel.pop("linha_final", None)
         if self.final.get_text().strip():
             excel["linha_final"] = int(self.final.get_text())
-        config = self.perfil | {"pdf": pdf, "excel": excel, "padrao_unidade": padrao}
+        config = self.perfil | {"pdf": pdf, "excel": excel, "padrao_unidade": padrao, "modo_preco": modo}
         config.pop("paginas", None)
         config.pop("padrao_preco", None)
         if self.paginas.get_text().strip():
@@ -448,26 +489,29 @@ class JanelaPrecos(Gtk.Window):
             if self.pdf.resolve() == self.pdf_status.resolve():
                 raise ValueError("Escolha arquivos distintos para disponibilidade e preços.")
             config = self.config_atual()
+            if config["modo_preco"] == "csv" and not self.csv_precos:
+                raise ValueError("Selecione o CSV revisado com os preços e as páginas do PDF.")
         except (ValueError, re.error) as exc:
             self.msg(str(exc))
             return
         pdf, xlsx, mapa = self.pdf, self.xlsx, self.pdf_status
+        csv_precos = self.csv_precos if config["modo_preco"] == "csv" else None
         self.invalidar()
         self.set_sensitive(False)
         self.status.set_text("Comparando unidades…")
 
         def processar():
             try:
-                prices = dados_pdf(pdf, config)
+                prices, alertas = ler_precos(pdf, config, csv_precos)
                 unidades = mapa_disponibilidade(mapa)
                 resultado = conferir(xlsx.read_bytes(), config, prices, unidades)
-                GLib.idle_add(self.mostrar, resultado, None)
+                GLib.idle_add(self.mostrar, resultado, None, alertas)
             except Exception as exc:
                 GLib.idle_add(self.mostrar, None, str(exc))
 
         threading.Thread(target=processar, daemon=True).start()
 
-    def mostrar(self, resultado, erro):
+    def mostrar(self, resultado, erro, alertas=()):
         if self.fechada:
             return False
         self.set_sensitive(True)
@@ -480,30 +524,43 @@ class JanelaPrecos(Gtk.Window):
         precos = sum(r.preco is not None for r in linhas)
         status = sum(r.status is not None for r in linhas)
         garden = sum(r.garden for r in linhas)
-        remover = sum(r.preco is None and r.preco_anterior not in (None, "") for r in linhas)
+        remover = sum(r.pode_limpar for r in linhas)
         resumo = (f"{len(linhas)} unidades · {precos} preços do PDF · {status} status do mapa · "
                   f"{garden} Gardens no pavimento 0.\n"
-                  f"{remover} preços serão limpos. {len(linhas)-status} status anteriores foram mantidos por ausência no mapa.")
+                  f"{remover} preços anteriores exigem revisão. Marque Limpar preço somente nas ausências verificadas. "
+                  f"{len(linhas)-status} status anteriores preservados.")
         if resultado.precos_extras or resultado.status_extras:
             resumo += (f"\nFora da planilha: {len(resultado.precos_extras)} no PDF de preços, "
                        f"{len(resultado.status_extras)} no mapa.")
         self.resumo.set_text(resumo)
+        self.alertas.set_text("\n".join(alertas[:4]) + (f"\nMais {len(alertas)-4} avisos de leitura." if len(alertas)>4 else ""))
         for r in linhas:
             origem = f"Pág. {r.pagina_status} · {r.criterio}" if r.status else "Ausente do mapa"
-            self.store.append([r.unidade, "0 · Garden" if r.garden else str(r.pavimento or "—"),
-                               brl(r.preco_anterior), brl(r.preco), str(r.status_anterior or "—"),
-                               str(r.status or r.status_anterior or "—"), origem])
+            final = r.preco if r.preco is not None else r.preco_anterior
+            origem_preco = f"{brl(final)} · pág. {r.pagina_preco}" if r.pagina_preco else brl(final)
+            self.store.append([r.unidade, "0 · Garden" if r.garden else str(r.pavimento if r.pavimento is not None else "—"),
+                               brl(r.preco_anterior), origem_preco, str(r.status_anterior or "—"),
+                               str(r.status or r.status_anterior or "—"), origem, False, r.pode_limpar, brl(r.preco_anterior)])
         self.exportar_btn.set_sensitive(True)
         self.csv_btn.set_sensitive(True)
         self.tabs.set_current_page(1)
         return False
+
+    def alternar_limpeza(self, _renderer, path):
+        row = self.store[path]
+        if row[8]:
+            row[7] = not row[7]
+            row[3] = "Em branco (confirmado)" if row[7] else row[9]
+
+    def limpezas_confirmadas(self):
+        return {row[0] for row in self.store if row[7]}
 
     def salvar_csv(self, _):
         if self.resultado:
             path = arquivo(self, "Salvar conferência", "csv", True, "conferencia_precos.csv")
             if path:
                 try:
-                    auditoria(path, self.resultado)
+                    auditoria(path, self.resultado, self.limpezas_confirmadas())
                     self.msg(f"Conferência salva em\n{path}", False)
                 except (OSError, ValueError) as exc:
                     self.msg(str(exc))
@@ -515,7 +572,7 @@ class JanelaPrecos(Gtk.Window):
         if not path:
             return
         try:
-            salvar_copia(self.resultado, path)
+            salvar_copia(self.resultado, path, self.limpezas_confirmadas())
             self.msg(f"Planilha salva em\n{path}", False)
         except Exception as exc:
             self.msg(str(exc))
