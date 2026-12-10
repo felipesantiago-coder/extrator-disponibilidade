@@ -206,6 +206,7 @@ class Tok:
     bloco_letra: str = ""
     cob_prefixo: bool = False
     expandido: bool = False
+    recuperado: bool = False     # veio de texto clipado fora do render (vetorial)
 
     @property
     def cx(self): return (self.x0 + self.x1) / 2
@@ -645,6 +646,19 @@ def _dono_irmao(o, irmaos):
     return min(irmaos, key=lambda n: math.hypot(o.cx - n.cx, o.cy - n.cy))
 
 
+def _rival_contem(o, rect_proprio, nums, cel_por_num):
+    """O token está contido (folga 1.5) no rect de OUTRO número, de rect
+    diferente do meu? Contenção manda sobre as regras de borda: o dono do
+    rect que o contém o reclama — reivindicar pela borda seria roubar."""
+    for t2 in nums:
+        r2 = cel_por_num.get(t2.idx)
+        if r2 is None or r2 is rect_proprio:
+            continue
+        if contem_total(r2, o.bbox, folga=1.5):
+            return True
+    return False
+
+
 def montar_celulas(toks, formas_fill, cel_por_num):
     """Agrupa tokens ao redor de cada número → células com dados completos."""
     usados = set()
@@ -759,6 +773,12 @@ def montar_celulas(toks, formas_fill, cel_por_num):
                         if dono is not t:
                             continue  # pertence ao número vizinho
                     grupo.append(o); usados.add(o.idx); continue
+                # regras de borda (token FORA do rect): se o token já está
+                # contido no rect de OUTRO número (folga 1.5), contenção manda —
+                # o dono contido o reclama (MOMENT 'Cob' do 607 encostado a
+                # 0,7 pt da banda do 606: não é do 606)
+                if (_rival_contem(o, rect, nums, cel_por_num)):
+                    continue
                 # área desenhada logo fora da célula (abaixo/acima, mesma coluna)
                 if o.tipo == "area" and dist_ret(rect, wr) <= 3.0:
                     interx = min(rect.x1, wr.x1) - max(rect.x0, wr.x0)
@@ -3061,17 +3081,172 @@ def reclassificar_areas_ponto(toks):
             t.dados = {"v": v, "suf": ""}
 
 
+# ----------------------------------------------------------------------------
+# Texto vetorizado que o render CLIPA fora
+# ----------------------------------------------------------------------------
+def _palavras_de_chars(chars, altura=6.0):
+    """Reconstrói palavras a partir dos chars de um span do texttrace
+    ((unicode, glifo, origem, bbox)…): quebra em espaço e em gap > 45% da
+    altura do glifo. Devolve [(texto, Rect), …]."""
+    def _união(rects):
+        r = fitz.Rect(rects[0])
+        for b in rects[1:]:
+            r |= b
+        return r
+
+    palavras, atual, texto = [], [], ""
+    x1_ant = None
+    for ch in chars:
+        u = ch[0]
+        bbox = fitz.Rect(ch[3])
+        c = chr(u)
+        if c.isspace() or c == "\ufeff":
+            if texto:
+                palavras.append((texto, _união(atual)))
+                texto, atual, x1_ant = "", [], None
+            continue
+        if texto and x1_ant is not None and bbox.x0 - x1_ant > 0.45 * max(bbox.height, altura):
+            palavras.append((texto, _união(atual)))
+            texto, atual, x1_ant = "", [], None
+        texto += c
+        atual.append(bbox)
+        x1_ant = bbox.x1
+    if texto:
+        palavras.append((texto, _união(atual)))
+    return palavras
+
+
+def _completar_palavras_clipadas(page, words):
+    """O MuPDF honra o clip de desenho no texto estruturado: rótulos pintados
+    FORA do clip da própria célula (número que transborda a borda esquerda —
+    p. ex. '606 Cob' do MOMENT, com '606' todo fora do clip da célula
+    vermelha e só 'Cob' dentro) NÃO voltam no get_text('words') — embora os
+    glifos estejam vetorizados no arquivo e tenham coordenadas (pdfminer os
+    enxerga). Esta passada recupera do texttrace as palavras que ficaram de
+    fora, mantendo a origem de cada uma.
+
+    Estritamente aditivo: candidato que intersecta palavra já extraída (≥30%
+    dele) ou outro candidato é descartado — o que o MuPDF já enxerga não é
+    tocado, e o '601'/'01' do MOMENT (dígito clipado, substring visível)
+    continua na lógica de expansão de códigos curtos. Devolve
+    (words_estendidas, ids_recuperados, ancora_por_idx) — âncora = bbox da
+    parte VISÍVEL do mesmo span, evidência do clip da célula dona."""
+    if not words:
+        return words, set(), {}
+    existentes = [fitz.Rect(w[0], w[1], w[2], w[3]) for w in words]
+
+    def _solapa(r):
+        area = max(r.get_area(), 0.01)
+        for e in existentes:
+            inter = fitz.Rect(r)
+            inter.intersect(e)
+            if inter.get_area() / area >= 0.30:
+                return True
+        return False
+
+    novas, ids, ancoras = [], set(), {}
+    idx_novo = len(words)
+    try:
+        spans = page.get_texttrace()
+    except Exception:
+        return words, set(), {}
+    for sp in spans:
+        if sp.get("type") not in (0, 1, 2, 3):
+            continue
+        try:
+            pares = _palavras_de_chars(sp.get("chars") or [],
+                                       altura=max(sp.get("size", 6.0), 3.0))
+        except Exception:
+            continue
+        if not pares:
+            continue
+        # âncora: chars do span que o MuPDF MANTIVEU (parte visível do rótulo)
+        ancora = None
+        for ch in sp.get("chars") or []:
+            c = chr(ch[0])
+            if c.isspace():
+                continue
+            bbox = fitz.Rect(ch[3])
+            for e in existentes:
+                inter = fitz.Rect(bbox)
+                inter.intersect(e)
+                if inter.get_area() / max(bbox.get_area(), 0.01) >= 0.5:
+                    ancora = bbox if ancora is None else (ancora | bbox)
+                    break
+        for texto, rect in pares:
+            if _solapa(rect):
+                continue
+            # resto do mesmo rótulo clipado: dígito encostado (≤3 pt, mesma
+            # linha) em palavra já visível é a fração mantida do número —
+            # fica para a expansão de códigos curtos, não duplica unidade
+            if texto.strip().isdigit() and any(
+                    str(w[4]).strip().isdigit()
+                    and w[1] - 2.5 <= rect.y0 and rect.y1 <= w[3] + 2.5
+                    and 0 < rect.x0 - w[2] <= 3.0
+                    for w in words):
+                continue
+            novas.append((rect.x0, rect.y0, rect.x1, rect.y1, texto,
+                          9999, 0, idx_novo))
+            ids.add(idx_novo)
+            if ancora is not None:
+                ancoras[idx_novo] = ancora
+            idx_novo += 1
+            existentes.append(rect)
+    if not novas:
+        return words, set(), {}
+    return list(words) + novas, ids, ancoras
+
+
+def _realocar_celula_clipada(cel_por_num, toks, ancoras, formas_fill):
+    """Números recuperados de texto clipado: a contenção posicional aponta
+    para a célula VIZINHA (o número transborda a própria). A célula dona é a
+    que CONTÉM a parte visível do mesmo span (o clip do desenho cortou o
+    número fora dela e manteve o 'Cob'): menor retângulo elegível que contém
+    a âncora. Bandas largas pintadas de uma vez (célula do clipado + do
+    vizinho numa faixa só) são aceitas: a divisão de tokens entre irmãos do
+    mesmo rect (montar_celulas) já reparte por proximidade, áreas pelo dono à
+    esquerda."""
+    for t in toks:
+        if not t.recuperado or t.tipo != "unidade":
+            continue
+        anc = ancoras.get(t.idx)
+        if anc is None:
+            continue
+        melhor = None
+        for rect, _fill, scissor in formas_fill:
+            if not _celula_elegivel(rect):
+                continue
+            if not contem_total(rect, anc, folga=0.5):
+                continue
+            if scissor is not None and not scissor.contains(
+                    fitz.Point((anc.x0 + anc.x1) / 2, (anc.y0 + anc.y1) / 2)):
+                continue
+            if dist_ret(rect, t.bbox) > 8.0:
+                continue
+            if melhor is None or rect.get_area() < melhor.get_area():
+                melhor = rect
+        if melhor is not None:
+            cel_por_num[t.idx] = melhor
+    return cel_por_num
+
+
 def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
     """Passada 1 (independente da legenda): células, confiança, blocos, pav."""
-    words = page.get_text("words")
+    words, ids_clip, anc_clipe = _completar_palavras_clipadas(
+        page, page.get_text("words"))
     formas_fill, formas_all, fills_todos = formas_da_pagina(page)
     toks = classificar(words, cfg)
+    for t in toks:
+        if t.idx in ids_clip:
+            t.recuperado = True
     promover_letra_prefixo(toks)
     reclassificar_areas_ponto(toks)
     promover_gardens_numerados(toks)
     excluir_unidades_loja(toks, avisos, pno)
     cel_por_num = achar_celulas(toks, formas_fill,
                                 largura_max=0.55 * page.rect.width)
+    cel_por_num = _realocar_celula_clipada(cel_por_num, toks, anc_clipe,
+                                           formas_fill)
     celulas = montar_celulas(toks, formas_fill, cel_por_num)
     enriquecer_celulas(celulas, toks, formas_fill, cfg)
 
@@ -3192,8 +3367,13 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
         t = cel.num_tok
         cor = cel.cor
         tem_area = cel.area is not None
+        # número recuperado de texto clipado é vetorizado porém invisível no
+        # render POR CONSTRUÇÃO — o teste de visibilidade não se aplica (o
+        # descarte segue valendo para texto visível na extração e encoberto
+        # por balão/carimbo pintado depois)
+        clipado = t.recuperado
         if cel.tem_celula_real and cor is not None:
-            if not _numero_visivel(cel):
+            if not clipado and not _numero_visivel(cel):
                 avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — número encoberto "
                               "por outro elemento do desenho")
                 continue
@@ -3234,11 +3414,11 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
             # com área — ex.: faixas compartilhadas do Venice com rótulo
             # "junta B"/"1 Quadra" por trás — e apagava unidades reais;
             # números verdadeiramente encobertos já caem no teste acima.)
-            if not cel.tem_celula_real and not _texto_escuro_visivel(cel):
+            if not cel.tem_celula_real and not clipado and not _texto_escuro_visivel(cel):
                 avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — número encoberto "
                               "por outro elemento do desenho (sem célula própria)")
                 continue
-            if not _numero_visivel(cel):
+            if not clipado and not _numero_visivel(cel):
                 avisos.append(f"pág {pno}: '{t.dados['numero']}' descartado — número encoberto "
                               "por outro elemento do desenho")
                 continue
@@ -3270,7 +3450,7 @@ def preparar_pagina(page, pno, cfg: Config, pal_status, avisos):
                 # número invisível (texto branco/encoberto, p. ex. '203'
                 # escondido sob o papel no Venice Park) não é unidade: os
                 # glifos precisam contrastar com o fundo local
-                if not _texto_escuro_visivel(cel):
+                if not clipado and not _texto_escuro_visivel(cel):
                     avisos.append(f"pág {pno}: '{t.dados['numero']}' ignorado — "
                                   "número invisível no render (texto encoberto/branco)")
                     continue

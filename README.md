@@ -3,6 +3,10 @@
 Extrai, de mapas de disponibilidade em **PDF vetorial**, a lista de unidades por
 pavimento/bloco com o status de cada uma — **sem IA e sem OCR**, 100% determinístico
 (palavras com coordenadas + retângulos preenchidos na ordem de pintura).
+Rótulos **vetorizados que o render clipa fora** — número de unidade pintado fora do
+clip da própria célula, invisível no visualizador mas presente no arquivo (p. ex.
+"606 Cob" do Moment, com só o "Cob" dentro da célula) — são recuperados do
+texttrace do PDF e voltam para a célula dona pela parte visível do mesmo rótulo.
 
 ## Uso
 

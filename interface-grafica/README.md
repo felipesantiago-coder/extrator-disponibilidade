@@ -24,6 +24,13 @@ Funciona no **Solus (GNOME)** e em qualquer Linux com Python 3 e GTK 3.
     separador `;`, decimal com vírgula).
 - O **Status é sempre um dos três valores padrão**: `Disponível`,
   `Reservada` ou `Vendida` — para todas as unidades, sem exceção.
+- **Rótulos vetorizados que o desenho esconde** também viram unidade
+  (v1.19): quando o PDF pinta o número da unidade FORA do clip da própria
+  célula — invisível no visualizador, embora vetorizado no arquivo, como no
+  Moment (só o "Cob" aparece dentro da célula vermelha do 606) — o texto é
+  recuperado do fluxo de conteúdo e associado à célula certa pela parte
+  visível do mesmo rótulo ("Cob" + área). A recuperação é determinística,
+  sem imagem e sem IA, e só acrescenta texto que a leitura normal não traz.
 
 ### Atualizar empreendimento
 

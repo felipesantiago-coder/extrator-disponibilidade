@@ -1,4 +1,4 @@
-# Extrator de Disponibilidade 1.18
+# Extrator de Disponibilidade 1.19
 Extraia o ZIP e execute `bash interface-grafica/instalar.sh` nesta pasta.
 Abra o aplicativo no menu do sistema e clique em **Atualizar empreendimento**:
 os três arquivos (PDF de disponibilidade, Excel atual e PDF de preços) têm
